@@ -1,0 +1,22 @@
+name: Review threads gate
+description: Succeeds if every review thread of a pull request is resolved.
+inputs:
+  token:
+    description: 'Token which reads the pull request (the permission "pull-requests: read" is enough)'
+    required: false
+    default: ${{ github.token }}
+  pull-request:
+    description: Number of the pull request
+    required: false
+    default: ${{ github.event.pull_request.number }}
+runs:
+  using: composite
+  steps:
+    - name: Require that every review thread is resolved
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORY: ${{ github.repository }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+      run: bash "${GITHUB_ACTION_PATH}/review-threads-gate.sh"

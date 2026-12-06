@@ -1,3 +1,6 @@
 Actions shared by the repositories of nbauma109.  Pin a tag (`@v1`) in the workflows which use them.
 
 - [update-pull-requests](update-pull-requests/README.md)
+- [codecov-gate](codecov-gate/README.md)
+- [sonar-gate](sonar-gate/README.md)
+- [review-threads-gate](review-threads-gate/README.md)
