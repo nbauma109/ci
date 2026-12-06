@@ -25,7 +25,6 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
-        OWNER: ${{ github.repository_owner }}
         REPOSITORY: ${{ github.repository }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         ONLY: ${{ inputs.pull-request }}
