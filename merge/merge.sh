@@ -100,11 +100,14 @@ fi
 
 merge_option="--${MERGE_METHOD}"
 GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}"
-{
-  echo "merged=true"
-  echo "branch=${branch}"
-  echo "sha=${sha}"
-} >> "${GITHUB_OUTPUT}"
+# A dry run merged nothing: the steps after it must not take the pull request for merged.
+if [[ "${DRY_RUN}" != true ]]; then
+  {
+    echo "merged=true"
+    echo "branch=${branch}"
+    echo "sha=${sha}"
+  } >> "${GITHUB_OUTPUT}"
+fi
 
 # A merge made with the token of a workflow starts no workflow.
 if [[ "${with_workflows_token}" == false && -n "${START_WORKFLOWS}" ]]; then

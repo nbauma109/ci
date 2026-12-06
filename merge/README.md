@@ -100,4 +100,4 @@ request cannot change what merges it.
 | `delete-branch` | `false` | Whether to delete the merged branch |
 | `dry-run` | `false` | Tells what would be done, without doing it |
 
-Outputs: `merged`, `branch` and `sha`.
+Outputs: `merged`, `branch` and `sha`, set only when the pull request was merged (never in a dry run).
