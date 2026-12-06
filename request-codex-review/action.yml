@@ -1,0 +1,43 @@
+name: Request the Codex review
+description: >-
+  Asks Codex to review a pull request, once per commit.  Codex only reviews on request of an account
+  connected to it, which the account of a workflow is not, so the request is made with a token of
+  the owner.
+inputs:
+  token:
+    description: >-
+      Token of the owner, who is connected to Codex (the permission to write pull requests is
+      enough).  Its account must be the owner of the repository.
+    required: true
+  pull-request:
+    description: Number of the pull request
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  sha:
+    description: Head of the pull request, which is reviewed
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  message:
+    description: >-
+      What the request says after the command, where SHA stands for the head.  It is what tells
+      the reviewer, and the readers, that all the conditions of the pull request are met.
+    required: false
+    default: All checks have passed on SHA, with no open SonarCloud issue and no unresolved review thread.
+  dry-run:
+    description: Tells what would be done, without commenting
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Request the review
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORY: ${{ github.repository }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        SHA: ${{ inputs.sha }}
+        MESSAGE: ${{ inputs.message }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: bash "${GITHUB_ACTION_PATH}/request-codex-review.sh"
