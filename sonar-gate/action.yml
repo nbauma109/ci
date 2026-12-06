@@ -1,0 +1,64 @@
+name: SonarQube Cloud gate
+description: >-
+  Waits for the analysis of SonarQube Cloud on a commit of a pull request, and succeeds if its
+  quality gate passed and no issue is open on the pull request.
+inputs:
+  token:
+    description: 'Token which reads the checks (the permission "checks: read" is enough)'
+    required: false
+    default: ${{ github.token }}
+  sha:
+    description: Commit to wait for
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  pull-request:
+    description: Number of the pull request
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  check-name:
+    description: Name of the check which carries the quality gate
+    required: false
+    default: SonarCloud Code Analysis
+  app:
+    description: Slug of the app which makes that check
+    required: false
+    default: sonarqubecloud
+  project:
+    description: Key of the project (the name of the repository with an underscore for the slash if empty)
+    required: false
+    default: ''
+  host:
+    description: Address of SonarQube Cloud
+    required: false
+    default: https://sonarcloud.io
+  attempts:
+    description: How many times to look for the analysis
+    required: false
+    default: '40'
+  interval:
+    description: Seconds between two looks
+    required: false
+    default: '30'
+runs:
+  using: composite
+  steps:
+    - name: Wait for the analysis to pass the quality gate
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY: ${{ github.repository }}
+        SHA: ${{ inputs.sha }}
+        CHECK_NAME: ${{ inputs.check-name }}
+        APP: ${{ inputs.app }}
+        ATTEMPTS: ${{ inputs.attempts }}
+        INTERVAL: ${{ inputs.interval }}
+      run: bash "${GITHUB_ACTION_PATH}/wait-for-analysis.sh"
+
+    - name: Require that there is no open issue
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.repository }}
+        PROJECT: ${{ inputs.project }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        HOST: ${{ inputs.host }}
+      run: bash "${GITHUB_ACTION_PATH}/open-issues.sh"

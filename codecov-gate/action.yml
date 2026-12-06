@@ -1,0 +1,38 @@
+name: Codecov gate
+description: >-
+  Waits for Codecov to report on a commit, and succeeds if every one of its checks passed.  Codecov
+  reports on its own, after the coverage has been uploaded to it.
+inputs:
+  token:
+    description: 'Token which reads the checks (the permission "checks: read" is enough)'
+    required: false
+    default: ${{ github.token }}
+  sha:
+    description: Commit to wait for
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  checks:
+    description: Names of the checks of Codecov to wait for (space separated)
+    required: false
+    default: codecov/patch codecov/project
+  attempts:
+    description: How many times to look for the checks
+    required: false
+    default: '40'
+  interval:
+    description: Seconds between two looks
+    required: false
+    default: '30'
+runs:
+  using: composite
+  steps:
+    - name: Wait for the checks of Codecov to pass
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY: ${{ github.repository }}
+        SHA: ${{ inputs.sha }}
+        CHECKS: ${{ inputs.checks }}
+        ATTEMPTS: ${{ inputs.attempts }}
+        INTERVAL: ${{ inputs.interval }}
+      run: bash "${GITHUB_ACTION_PATH}/codecov-gate.sh"
