@@ -19,10 +19,10 @@ inputs:
     default: ${{ github.event.pull_request.head.sha }}
   message:
     description: >-
-      What the request says after the command, where SHA stands for the head.  It is what tells
-      the reviewer, and the readers, that all the conditions of the pull request are met.
+      What the request says after the line naming the head (SHA stands for the head there too).  It
+      is what tells the reviewer, and the readers, that all the conditions of the pull request are met.
     required: false
-    default: All checks have passed on SHA, with no open SonarCloud issue and no unresolved review thread.
+    default: ✅ All checks have passed with no open SonarCloud issue and no unresolved review thread.
   dry-run:
     description: Tells what would be done, without commenting
     required: false
