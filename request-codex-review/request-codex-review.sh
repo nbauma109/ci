@@ -25,9 +25,12 @@ if [[ -n "${requested}" ]]; then
   exit 0
 fi
 
+# The marker is what the check above looks for, whatever the message says.
 body="@codex review
 
-${MESSAGE//SHA/${SHA}}"
+${MESSAGE//SHA/${SHA}}
+
+<!-- head: ${SHA} -->"
 if [[ "${DRY_RUN}" == true ]]; then
   echo "Would comment on ${REPOSITORY}#${PULL_REQUEST}:"
   echo "${body}"
