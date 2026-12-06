@@ -1,66 +1,31 @@
-# Shared CI of nbauma109
+# Shared CI actions
 
-Actions shared by the repositories of `nbauma109`, and what to know before changing them or rolling
-them out.  Work on more than one repository, or on the CI of any, starts here: open the session in
-this repository and add the other repositories as folders, so that the pull requests opened in them
-can be followed (Auto-fix only watches the pull requests of the folders of its session).
+Composite actions which the repositories of `nbauma109` share, to avoid copying scripts between
+their workflows.  Each action is a folder with an `action.yml`, its scripts in files of their own,
+and a README.  Workflows pin them with `@v1`.
 
-## The repositories
+| Action | What it does |
+| :--- | :--- |
+| `merge` | Merges a pull request once Codex found its head free of major issues and every check passed, then optionally starts workflows and deletes the branch |
+| `codecov-gate` | Waits for the checks of Codecov on a commit and requires them to pass |
+| `sonar-gate` | Waits for the SonarQube Cloud check and requires that no issue is open on the pull request |
+| `review-threads-gate` | Requires that every review thread is resolved |
+| `request-codex-review` | Asks Codex to review the head, once per commit, with the token of the owner |
+| `update-pull-requests` | Brings the open pull requests up to date with the default branch |
 
-| Repository | Default branch | Workflows `merge` starts after a merge made with the token of a workflow |
-| :--- | :--- | :--- |
-| procyon | master | `coverage.yml roundtrip.yml jitpack.yml gradle-wrapper-validation.yml update-pull-requests.yml` |
-| jd-core | master | `coverage.yml jitpack.yml update-pull-requests.yml` |
-| jd-core-v0 | master | `coverage.yml jitpack.yml update-pull-requests.yml` |
-| jd-gui-duo | master | `tests.yml packaging-tests.yml jitpack.yml update-pull-requests.yml` |
-| jd-util | master | `coverage.yml ci.yml jitpack.yml update-pull-requests.yml` |
-| ecd | master | `coverage.yml build.yml jitpack.yml update-pull-requests.yml` |
-| netbeans-visual-diff-standalone | master | `codecov.yml jitpack.yml update-pull-requests.yml` |
-| transformer-api | master | `coverage.yml jitpack.yml update-pull-requests.yml` |
-
-Their folders are in `~/git`.  Each has the secrets `PAT_TOKEN` (the owner's token, for the pushes
-which must start workflows, and for merging pull requests which change workflows) and
-`CODEX_GITHUB_TOKEN` (the owner's token, which asks Codex for a review: it does not answer to the
-token of a workflow).  The table is a snapshot: read the real values from each repository's own
-`merge.yml`, never from memory.
-
-## The flow of a pull request
-
-Modelled like CONTROL-M: many jobs, each giving one condition, and a job starts only once all the
-conditions it `needs` are there.  Not one last job which loops over everything.
-
-1. `pull-request.yml` runs the builds and the gates (`codecov-gate`, `sonar-gate`,
-   `review-threads-gate`), and its last job, `request-codex-review`, asks for the review once all
-   of them have passed.  The jobs, with their `needs` and conditions, stay in each repository, as
-   repositories differ; the scripts are the actions of this one.
-2. Codex answers with a comment.  `merge.yml`, started by that comment (so the copy on the default
-   branch runs), calls `merge`, which merges a pull request whose head Codex found free of major
-   issues and whose checks have all passed.  A `hold` label keeps it unmerged.
-3. A pull request which changes workflows is merged with `PAT_TOKEN` (`workflows-token`) once the
-   default branch of its repository has the shared `merge.yml`; before that, it is left to be merged
-   by hand (the old script says so in a comment), and whoever works on it merges it.
-
-Only merge by hand when, for the current head, every check is green (Codecov and Sonar included)
-and Codex has replied "Didn't find any major issues".  A flaky failure still blocks: rerun or fix.
-Request the Codex review only once everything else is green, as it costs credits.  A merge is a
-command of its own, never bundled with the deletion of a branch (the `delete-branch` input of
-`merge` does that, in CI).
-
-CI runs on pull requests and pushes, never on a schedule.
+The jobs which use them (their `needs`, `if`, permissions and timeouts) stay in each repository's
+workflow: repositories differ there.  What differs between repositories inside an action is an
+input, with the values the first repository used as defaults.
 
 ## Changing an action
 
-- Run the script of the action in dry-run mode (`dry-run: true` or `DRY_RUN=true`) against real pull
-  requests of a repository before opening the pull request: it prints what it would do.
+- Run its script in dry-run mode (`dry-run: true`, or `DRY_RUN=true` for a script) against real pull
+  requests before opening the pull request: it prints what it would do.  `tests/` holds the tests
+  of `update-pull-requests`, which `.github/workflows/test.yml` runs.
 - Read every value carried over from a script which an action replaces from the file itself, line by
-  line (a list of workflows to start was once typed from memory and lost an entry).
-- The repositories use `@v1`, a tag which moves.  After a change is merged, move it to the tip of
-  `main` (`gh api --method PATCH repos/nbauma109/ci/git/refs/tags/v1 -f sha=<sha> -F force=true`),
-  but only when the owner asks for it.
-- Roll a change out with a pilot first (procyon), then one pull request per repository, with the
-  values of each read by script from its own files.  A pull request which changes workflows only
-  needs its repository's `PAT_TOKEN` and `CODEX_GITHUB_TOKEN`: never print or ask for the values.
-
-## Not shared yet
-
-`dependabot-auto-merge.yml` is a copy in each repository.
+  line, never from memory.
+- A script never prints a token, and takes the pull request number, commit and names it uses
+  through the environment, checking their shape before using them.
+- Repositories use `@v1`, a tag which moves.  After a change is merged, move it to the tip of `main`
+  (`gh api --method PATCH repos/nbauma109/ci/git/refs/tags/v1 -f sha=<sha> -F force=true`), but only
+  when the owner asks for it: every repository gets the change at once.
