@@ -1,0 +1,33 @@
+name: Update pull requests
+description: >-
+  Merges the default branch into the open pull requests, or asks Dependabot to rebase its own,
+  and reports the result, or the conflicts, in a comment.
+inputs:
+  token:
+    description: >-
+      Token of the owner (scope "repo", and "workflow" for the merges which bring workflow files):
+      the push of a merge made with the token of a workflow would not start the checks.
+    required: true
+  pull-request:
+    description: Number of the only pull request to update (all of them if empty)
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check out the history
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Update the open pull requests
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORY: ${{ github.repository }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        ONLY: ${{ inputs.pull-request }}
+        SERVER: ${{ github.server_url }}
+      run: bash "${GITHUB_ACTION_PATH}/update-pull-requests.sh"
