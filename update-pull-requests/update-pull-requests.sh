@@ -21,15 +21,16 @@ failures=0
 
 # Link of a path in a revision: path segments, not slashes, are escaped.
 encode() {
-  jq -rn --arg path "$1" '$path | split("/") | map(@uri) | join("/")'
+  local path="$1"
+  jq -rn --arg path "${path}" '$path | split("/") | map(@uri) | join("/")'
 }
 
 # Whether the checks of a commit are all there and all passed (as merge.yml reads them).
 all_passed() {
-  local results statuses failed
-  results="$(gh api --paginate "repos/${REPOSITORY}/commits/$1/check-runs?per_page=100" \
+  local sha="$1" results statuses failed
+  results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
       --jq '.check_runs[] | [.name, .status, .conclusion // "none"] | @tsv')"
-  statuses="$(gh api --paginate "repos/${REPOSITORY}/commits/$1/status?per_page=100" \
+  statuses="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/status?per_page=100" \
       --jq '.statuses[] | [.context, "completed", .state] | @tsv')"
   results="$(printf '%s\n%s\n' "${results}" "${statuses}" | sed '/^$/d')"
   [[ -n "${results}" ]] || return 1
@@ -39,7 +40,8 @@ all_passed() {
 
 # The comment of the conflicts we left on a pull request, if any: its id and its marker.
 conflict_comment() {
-  gh api --paginate "repos/${REPOSITORY}/issues/$1/comments?per_page=100" \
+  local number="$1"
+  gh api --paginate "repos/${REPOSITORY}/issues/${number}/comments?per_page=100" \
       --jq ".[] | select(.user.login == \"${me}\" and (.body | startswith(\"${marker}\")))
           | [.id, (.body | split(\"\n\")[0])] | @tsv" | tail -n 1
 }
@@ -125,7 +127,7 @@ report_conflicts() {
 }
 
 report_merge() {
-  local number="$1" branch="$2" base_sha="$3" merge_sha="$4" existing id
+  local number="$1" base_sha="$2" merge_sha="$3" existing id
   printf '✅ Merged `%s` ([`%s`](%s/%s/commit/%s)) into this branch: [`%s`](%s/%s/commit/%s)\n' \
       "${DEFAULT_BRANCH}" "${base_sha:0:7}" "${SERVER}" "${REPOSITORY}" "${base_sha}" \
       "${merge_sha:0:7}" "${SERVER}" "${REPOSITORY}" "${merge_sha}" > "${RUNNER_TEMP}/comment.md"
@@ -174,7 +176,7 @@ while IFS=$'\t' read -r number branch author head_sha; do
       -f commit_message="Merge ${DEFAULT_BRANCH} into ${branch}" 2> "${RUNNER_TEMP}/error")"; then
     merge_sha="$(jq -r '.sha // empty' <<< "${merged:-null}")"
     if [[ -n "${merge_sha}" ]]; then
-      report_merge "${number}" "${branch}" "${base_sha}" "${merge_sha}" || failures=$((failures + 1))
+      report_merge "${number}" "${base_sha}" "${merge_sha}" || failures=$((failures + 1))
     fi
   elif grep -q 'HTTP 409' "${RUNNER_TEMP}/error"; then
     report_conflicts "${number}" "${branch}" "${base_sha}" "${head_sha}" || failures=$((failures + 1))
