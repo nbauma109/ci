@@ -4,3 +4,4 @@ Actions shared by the repositories of nbauma109.  Pin a tag (`@v1`) in the workf
 - [codecov-gate](codecov-gate/README.md)
 - [sonar-gate](sonar-gate/README.md)
 - [review-threads-gate](review-threads-gate/README.md)
+- [merge](merge/README.md)

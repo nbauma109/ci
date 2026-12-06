@@ -1,0 +1,96 @@
+name: Merge a pull request
+description: >-
+  Merges a pull request once its reviewer has found its head free of major issues and every check
+  of the head has passed, then starts the workflows of the default branch and deletes the branch.
+inputs:
+  pull-request:
+    description: Number of the pull request to merge, if it is ready
+    required: true
+  token:
+    description: >-
+      Token which reads the pull request, comments, merges and deletes the branch (the one of the
+      workflow will do, with contents, pull requests, issues, checks and statuses permissions).
+    required: false
+    default: ${{ github.token }}
+  workflows-token:
+    description: >-
+      Token of the owner which merges the pull requests changing workflow files, as the token of a
+      workflow may not (scope "repo" and "workflow", or write access to the contents, the workflows
+      and the pull requests).  Such a pull request is left to be merged by hand if it is empty.
+    required: false
+    default: ''
+  reviewer:
+    description: Login of the account whose receipt says that the head is free of major issues
+    required: false
+    default: chatgpt-codex-connector[bot]
+  receipt-marker:
+    description: Text which marks the comment of the reviewer holding a verdict
+    required: false
+    default: '<!-- codex-review-receipt:v1 -->'
+  clean-text:
+    description: Text of the verdict that the head is free of major issues
+    required: false
+    default: "Codex Review: Didn't find any major issues."
+  required-check:
+    description: >-
+      Name of the check which says that the flow of the pull request is complete (the last job of
+      it), which has to have succeeded.  Not required if empty.
+    required: false
+    default: Request Codex review
+  hold-label:
+    description: Label which keeps a pull request from being merged
+    required: false
+    default: hold
+  merge-method:
+    description: squash, merge or rebase
+    required: false
+    default: squash
+  start-workflows:
+    description: >-
+      Files of the workflows to start on the default branch after a merge made with the token of a
+      workflow, which starts none (space separated).  Not needed after one made with workflows-token.
+    required: false
+    default: ''
+  delete-branch:
+    description: >-
+      Whether to delete the branch after the merge, unless pull requests are based on it or it has
+      moved on since the head which was merged
+    required: false
+    default: 'false'
+  dry-run:
+    description: Tells what would be done, without commenting, merging or deleting
+    required: false
+    default: 'false'
+outputs:
+  merged:
+    description: true if the pull request was merged
+    value: ${{ steps.merge.outputs.merged }}
+  branch:
+    description: Name of the branch of the pull request which was merged
+    value: ${{ steps.merge.outputs.branch }}
+  sha:
+    description: Head which was merged
+    value: ${{ steps.merge.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - name: Merge if the pull request is ready
+      id: merge
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        WORKFLOWS_TOKEN: ${{ inputs.workflows-token }}
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORY: ${{ github.repository }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        REVIEWER: ${{ inputs.reviewer }}
+        RECEIPT_MARKER: ${{ inputs.receipt-marker }}
+        CLEAN_TEXT: ${{ inputs.clean-text }}
+        REQUIRED_CHECK: ${{ inputs.required-check }}
+        HOLD_LABEL: ${{ inputs.hold-label }}
+        MERGE_METHOD: ${{ inputs.merge-method }}
+        START_WORKFLOWS: ${{ inputs.start-workflows }}
+        DELETE_BRANCH: ${{ inputs.delete-branch }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: bash "${GITHUB_ACTION_PATH}/merge.sh"
