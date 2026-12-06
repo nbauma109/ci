@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Merges a pull request which is ready, for the action of this directory (see its README, which
+# describes the conditions and why).
+#
+# The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
+# REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
+# DELETE_BRANCH and DRY_RUN.  No code of the pull request is checked out or run.
+set -euo pipefail
+
+# Says why the pull request is not merged, and ends there: it may be merged on a later call.
+leave() {
+  echo "::notice::Pull request ${PULL_REQUEST} is not merged: $1"
+  exit 0
+}
+
+# Runs a command which changes something, or only tells that it would.
+act() {
+  if [[ "${DRY_RUN}" == true ]]; then
+    echo "Would run: $*"
+  else
+    "$@"
+  fi
+}
+
+[[ "${PULL_REQUEST}" =~ ^[0-9]+$ ]] || leave "its number is not a number."
+case "${MERGE_METHOD}" in
+  squash | merge | rebase) ;;
+  *) echo "::error::'${MERGE_METHOD}' is not a way to merge."; exit 1 ;;
+esac
+
+pull_request="$(gh api "repos/${REPOSITORY}/pulls/${PULL_REQUEST}")"
+jq --exit-status '.state == "open" and (.draft | not)' <<< "${pull_request}" > /dev/null \
+    || leave "it is not open for merging."
+jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --arg base "${DEFAULT_BRANCH}" \
+    '.head.repo.full_name == $repository and .user.login == $owner and .base.ref == $base' \
+    <<< "${pull_request}" > /dev/null || leave "only the owner's pull requests into ${DEFAULT_BRANCH} are merged."
+sha="$(jq -r '.head.sha' <<< "${pull_request}")"
+branch="$(jq -r '.head.ref' <<< "${pull_request}")"
+
+# The verdict has to be about the head which is merged, and is acknowledged where it is.
+verdicts="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
+    --jq ".[] | select(.user.login == env.REVIEWER
+        and (.body | contains(env.RECEIPT_MARKER))
+        and (.body | contains(env.CLEAN_TEXT)))
+        | [.id, (.body | capture(\"Reviewed commit:\\\\*\\\\* \`(?<commit>[0-9a-f]{7,40})\`\") | .commit)] | @tsv")"
+clean=false
+while IFS=$'\t' read -r comment commit; do
+  if [[ -n "${commit}" && "${sha}" == "${commit}"* ]]; then
+    clean=true
+    if ! act gh api --method POST "repos/${REPOSITORY}/issues/comments/${comment}/reactions" \
+        --silent -f content=hooray; then
+      echo "::warning::Could not acknowledge the comment ${comment}."
+    fi
+  fi
+done <<< "${verdicts}"
+"${clean}" || leave "${REVIEWER} has not found its head ${sha} free of major issues."
+jq --exit-status --arg label "${HOLD_LABEL}" '[.labels[].name] | index($label) | not' <<< "${pull_request}" > /dev/null \
+    || leave "it is on hold."
+
+results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
+    --jq '.check_runs[] | [.name, .status, .conclusion // "none"] | @tsv')"
+statuses="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/status?per_page=100" \
+    --jq '.statuses[] | [.context, "completed", .state] | @tsv')"
+failed="$(printf '%s\n%s\n' "${results}" "${statuses}" | sed '/^$/d' \
+    | awk -F '\t' '$2 != "completed" || $3 !~ /^(success|neutral|skipped)$/')"
+[[ -z "${failed}" ]] || leave "not every check of ${sha} has passed: ${failed//$'\n'/; }"
+if [[ -n "${REQUIRED_CHECK}" ]]; then
+  # The last job of the flow only succeeds once every condition of the flow is there.
+  grep -qxF "${REQUIRED_CHECK}"$'\tcompleted\tsuccess' <<< "${results}" \
+      || leave "the pull request flow of ${sha} is not complete."
+fi
+
+unresolved="$(gh api graphql --paginate -F owner="${OWNER}" -F name="${REPOSITORY#*/}" -F number="${PULL_REQUEST}" \
+    -f query='query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 100, after: $endCursor) {
+            nodes { isResolved }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }
+    }' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | "open"')"
+[[ -z "${unresolved}" ]] || leave "it has unresolved review threads."
+
+# The token of a workflow may not merge a pull request which changes workflow files.
+merge_token="${GH_TOKEN}"
+with_workflows_token=false
+workflows="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/files?per_page=100" \
+    --jq '.[] | .filename, (.previous_filename // empty) | select(startswith(".github/workflows/"))')"
+if [[ -n "${workflows}" ]]; then
+  if [[ -z "${WORKFLOWS_TOKEN}" ]]; then
+    act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+        -f body="Ready to merge, but left to be merged by hand: it changes workflows, which the token of a workflow may not merge."
+    leave "it changes workflows."
+  fi
+  merge_token="${WORKFLOWS_TOKEN}"
+  with_workflows_token=true
+fi
+
+merge_option="--${MERGE_METHOD}"
+GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}"
+{
+  echo "merged=true"
+  echo "branch=${branch}"
+  echo "sha=${sha}"
+} >> "${GITHUB_OUTPUT}"
+
+# A merge made with the token of a workflow starts no workflow.
+if [[ "${with_workflows_token}" == false && -n "${START_WORKFLOWS}" ]]; then
+  for workflow in ${START_WORKFLOWS}; do
+    act gh workflow run "${workflow}" --repo "${REPOSITORY}" --ref "${DEFAULT_BRANCH}"
+  done
+fi
+
+if [[ "${DELETE_BRANCH}" != true || "${branch}" == "${DEFAULT_BRANCH}" ]]; then
+  exit 0
+fi
+
+dependents="$(gh api --method GET "repos/${REPOSITORY}/pulls" -f state=open -f base="${branch}" --jq '.[].number')"
+if [[ -n "${dependents}" ]]; then
+  echo "::notice::${branch} is kept, as pull requests are based on it: ${dependents//$'\n'/, }"
+  exit 0
+fi
+
+# A branch which has moved on holds commits which were not merged.
+current="$(gh api "repos/${REPOSITORY}/git/matching-refs/heads/${branch}" \
+    --jq ".[] | select(.ref == \"refs/heads/${branch}\") | .object.sha")"
+if [[ "${current}" != "${sha}" ]]; then
+  echo "::notice::${branch} is no longer at ${sha}, so it is not deleted."
+  exit 0
+fi
+
+act gh api --method DELETE "repos/${REPOSITORY}/git/refs/heads/${branch}"
