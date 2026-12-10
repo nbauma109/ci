@@ -3,7 +3,7 @@
 # describes the conditions and why).
 #
 # The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
-# REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
+# REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, APPROVERS, IGNORE_CHECK, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
 # DELETE_BRANCH and DRY_RUN.  No code of the pull request is checked out or run.
 set -euo pipefail
 
@@ -53,12 +53,35 @@ while IFS=$'\t' read -r comment commit; do
     fi
   fi
 done <<< "${verdicts}"
-"${clean}" || leave "${REVIEWER} has not found its head ${sha} free of major issues."
+
+# The approval of a fallback reviewer counts too: its last verdict, if it is about this head.
+for approver in ${APPROVERS}; do
+  approval="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
+      --jq '.[]' | jq -rs --arg login "${approver}" --arg sha "${sha}" \
+      '[.[] | select(.user.login == $login
+          and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
+          | last | select(.state == "APPROVED" and .commit_id == $sha) | .node_id')"
+  if [[ -n "${approval}" ]]; then
+    clean=true
+    act gh api graphql --silent -F subject="${approval}" \
+        -f query='mutation($subject: ID!) { addReaction(input: {subjectId: $subject, content: HOORAY}) { clientMutationId } }' \
+        || echo "::warning::Could not acknowledge the approval of ${approver}."
+  fi
+done
+"${clean}" || leave "no reviewer has found its head ${sha} free of major issues."
 jq --exit-status --arg label "${HOLD_LABEL}" '[.labels[].name] | index($label) | not' <<< "${pull_request}" > /dev/null \
     || leave "it is on hold."
 
-results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
-    --jq '.check_runs[] | [.name, .status, .conclusion // "none"] | @tsv')"
+# The check of a reviewer may still be running just after its approval, so it is waited for.  The
+# job which relays that approval is running while this does, and is left out.
+for attempt in $(seq 1 "${ATTEMPTS:-18}"); do
+  results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
+      --jq '.check_runs[] | select(.name != env.IGNORE_CHECK)
+          | [.name, .status, .conclusion // "none", .app.slug] | @tsv')"
+  awk -F '\t' '$2 != "completed" && $4 ~ /^(sourcery-ai|coderabbitai)$/ { found = 1 } END { exit !found }' \
+      <<< "${results}" || break
+  [[ "${attempt}" == "${ATTEMPTS:-18}" ]] || sleep "${DELAY:-10}"
+done
 statuses="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/status?per_page=100" \
     --jq '.statuses[] | [.context, "completed", .state] | @tsv')"
 failed="$(printf '%s\n%s\n' "${results}" "${statuses}" | sed '/^$/d' \
@@ -66,7 +89,7 @@ failed="$(printf '%s\n%s\n' "${results}" "${statuses}" | sed '/^$/d' \
 [[ -z "${failed}" ]] || leave "not every check of ${sha} has passed: ${failed//$'\n'/; }"
 if [[ -n "${REQUIRED_CHECK}" ]]; then
   # The last job of the flow only succeeds once every condition of the flow is there.
-  grep -qxF "${REQUIRED_CHECK}"$'\tcompleted\tsuccess' <<< "${results}" \
+  grep -qF "${REQUIRED_CHECK}"$'\tcompleted\tsuccess\t' <<< "${results}" \
       || leave "the pull request flow of ${sha} is not complete."
 fi
 

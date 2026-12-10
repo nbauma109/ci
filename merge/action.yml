@@ -31,6 +31,15 @@ inputs:
     description: Text of the verdict that the head is free of major issues
     required: false
     default: "Codex Review: Didn't find any major issues."
+  approvers:
+    description: >-
+      Logins of the other reviewers whose approval of the head merges it too (space separated)
+    required: false
+    default: 'sourcery-ai[bot] coderabbitai[bot]'
+  ignore-check:
+    description: Name of the check of the job which relays an approval, which is not waited for
+    required: false
+    default: Relay the review
   required-check:
     description: >-
       Name of the check which says that the flow of the pull request is complete (the last job of
@@ -87,6 +96,8 @@ runs:
         REVIEWER: ${{ inputs.reviewer }}
         RECEIPT_MARKER: ${{ inputs.receipt-marker }}
         CLEAN_TEXT: ${{ inputs.clean-text }}
+        APPROVERS: ${{ inputs.approvers }}
+        IGNORE_CHECK: ${{ inputs.ignore-check }}
         REQUIRED_CHECK: ${{ inputs.required-check }}
         HOLD_LABEL: ${{ inputs.hold-label }}
         MERGE_METHOD: ${{ inputs.merge-method }}

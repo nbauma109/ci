@@ -1,0 +1,32 @@
+name: Fall back to another reviewer
+description: >-
+  Asks Sourcery to review a pull request when Codex has reached its usage limit, and CodeRabbit
+  when Sourcery cannot review it either.
+inputs:
+  pull-request:
+    description: Number of the pull request
+    required: true
+  request-token:
+    description: Token of the owner, which requests the reviews (the bots answer to a person)
+    required: true
+  token:
+    description: Token which reads the pull request and reacts to the refusals
+    required: false
+    default: ${{ github.token }}
+  dry-run:
+    description: Tells what would be done, without reacting or commenting
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Hand over to the next reviewer
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REQUEST_TOKEN: ${{ inputs.request-token }}
+        OWNER: ${{ github.repository_owner }}
+        REPOSITORY: ${{ github.repository }}
+        PULL_REQUEST: ${{ inputs.pull-request }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: bash "${GITHUB_ACTION_PATH}/review-fallback.sh"

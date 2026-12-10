@@ -10,6 +10,7 @@ and a README.  Workflows pin them with `@v1`.
 | `codecov-gate` | Waits for the checks of Codecov on a commit and requires them to pass |
 | `sonar-gate` | Waits for the SonarQube Cloud check and requires that no issue is open on the pull request |
 | `review-threads-gate` | Requires that every review thread is resolved |
+| `review-fallback` | Asks Sourcery, then CodeRabbit, when the reviewer before cannot review |
 | `request-codex-review` | Asks Codex to review the head, once per commit, with the token of the owner |
 | `update-pull-requests` | Brings the open pull requests up to date with the default branch |
 
