@@ -10,7 +10,8 @@ All of them hold for the current head, or the pull request is left alone (it is 
 action may be started again, and tells why in a notice):
 
 - It is open, not a draft, from the same repository, opened by the owner, and into the default branch.
-- The reviewer has commented a receipt of the verdict, for the head which is merged.
+- The reviewer has commented a receipt of the verdict, for the head which is merged, or the last
+  verdict of one of the `approvers` is an approval of that head.  The approval gets a hooray.
 - It has no `hold` label.
 - Every check run and status of the head has completed with success, neutral or skipped, and the
   check named by `required-check` (the last job of the flow of the pull request) has succeeded.
@@ -93,6 +94,8 @@ request cannot change what merges it.
 | `reviewer` | `chatgpt-codex-connector[bot]` | Account whose receipt holds the verdict |
 | `receipt-marker` | `<!-- codex-review-receipt:v1 -->` | Marks that comment |
 | `clean-text` | `Codex Review: Didn't find any major issues.` | The clean verdict |
+| `approvers` | `sourcery-ai[bot] coderabbitai[bot]` | Other reviewers whose approval merges |
+| `ignore-check` | `Relay the review` | Check which relays an approval, not waited for |
 | `required-check` | `Request Codex review` | Check which says the flow is complete; none if empty |
 | `hold-label` | `hold` | Label which keeps a pull request unmerged |
 | `merge-method` | `squash` | `squash`, `merge` or `rebase` |
