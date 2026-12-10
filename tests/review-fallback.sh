@@ -115,6 +115,24 @@ given '' "$(review 'coderabbitai[bot]' APPROVED ffff)"
 given '' "$(review 'coderabbitai[bot]' APPROVED "$SHA"; review 'coderabbitai[bot]' CHANGES_REQUESTED "$SHA")"
 ! merged || fail 'a later request for changes cancels an approval'
 
+praise() { # summary, state
+  review 'sourcery-ai[bot]' "${2:-COMMENTED}" "$SHA" | jq -c --arg b "$1" '.body = $b'
+}
+great="Hey - I've reviewed your changes and they look great!"
+footer=$'\n\n***\n\n<details>\n<summary>Share</summary>\n</details>\n<!-- Sourcery assessment -->'
+
+given '' "$(praise "$great$footer")"
+merged || fail 'praise without a verdict counts as approval'
+
+given '' "$(praise "$great"$'\n\n### Sourcery assessment\n\n**Needs a human reviewer.**')"
+! merged || fail 'praise with an approval held back does not merge'
+
+given '' "$(praise "$great"; praise "Hey - I've found 2 issues")"
+! merged || fail 'later findings cancel the praise'
+
+given '' "$(praise "$great"; praise '')"
+merged || fail 'a later reply does not cancel the praise'
+
 given '' "$(review someone APPROVED "$SHA")"
 ! merged || fail 'only the reviewers approve'
 
