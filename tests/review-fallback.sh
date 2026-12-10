@@ -22,6 +22,7 @@ case "$*" in
   *'/pulls/1/reviews?'*) emit "$DATA/reviews" ;;
   *'/check-runs?'*) emit "$DATA/checks" ;;
   *'/status?'*) echo ;;
+  *'/status'*) : ;;
   *'/pulls/1/files?'*) : ;;
   *'repos/owner/repo/pulls/1') emit "$DATA/pull" ;;
   *) echo "Unexpected invocation: $*" >&2; exit 1 ;;
@@ -59,6 +60,32 @@ asked '@sourcery-ai review' || fail 'Codex limit asks Sourcery'
 grep -q 'THUMBS_UP' "$LOG" || fail 'the limit gets a thumbs up'
 ! asked '@coderabbitai review' || fail 'CodeRabbit is not asked yet'
 
+echo '{"check_runs":[]}' > "$tmp/checks"
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
+fallback
+asked '@sourcery-ai review' || fail 'Codex limit asks Sourcery'
+
+check() { # name title summary
+  jq -nc --arg n "$1" --arg t "$2" --arg s "$3" '{check_runs:[{name:$n,status:"completed",
+      completed_at:"2026-01-01T00:04:00Z",id:7,output:{title:$t,summary:$s}}]}' > "$tmp/checks"
+}
+asked_sourcery="$(comment owner "@sourcery-ai review $SHA" 3)"
+check 'Sourcery review' 'Skipped' 'Sourcery has reached its review limit for now, so it did not review.<!-- x -->'
+given "$asked_sourcery" ''
+fallback
+asked '@coderabbitai review' || fail 'a limit said by the check alone asks CodeRabbit'
+
+check 'Sourcery review' 'Skipped' 'The pull request does not have any of the configured review labels'
+given "$asked_sourcery" ''
+fallback
+! asked '@coderabbitai review' || fail 'a missing label is not a limit'
+
+check 'CodeRabbit' 'Review rate limited' ''
+given "$(comment owner "@coderabbitai review $SHA" 3)" ''
+fallback
+asked 'No reviewer could review' || fail 'the last limit is said'
+echo '{"check_runs":[]}' > "$tmp/checks"
+
 given "$(comment "$codex" "$limit" 1; comment owner "@codex review this commit $SHA" 2)" ''
 fallback
 ! asked '@sourcery-ai review' || fail 'a limit older than the request is ignored'
@@ -78,7 +105,7 @@ echo '{"check_runs":[{"name":"flow","status":"completed","conclusion":"success",
   {"name":"Relay the review","status":"in_progress","conclusion":null,"app":{"slug":"actions"}}]}' > "$tmp/checks"
 merged() { bash "$root/merge/merge.sh" > /dev/null; grep -q '^pr merge' "$LOG"; }
 
-given '' "$(review 'sourcery-ai[bot]' APPROVED "$SHA")"
+given '' "$(review 'sourcery-ai[bot]' APPROVED "$SHA")"   # no text at all: the state is the approval
 merged || fail 'an approval of the head merges'
 grep -q HOORAY "$LOG" || fail 'the approval gets a hooray'
 

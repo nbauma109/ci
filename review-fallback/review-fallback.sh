@@ -8,6 +8,7 @@ set -euo pipefail
 
 codex='chatgpt-codex-connector[bot]'
 sourcery='sourcery-ai[bot]'
+coderabbit='coderabbitai[bot]'
 
 # Runs a command which changes something, or only tells that it would.
 act() {
@@ -55,12 +56,30 @@ refusal_after() {
       <<< "${said}"
 }
 
+# Gives a refusal a thumbs up.  A refusal made by a check alone has nothing to react to.
+acknowledge() {
+  [[ -n "$1" ]] || return 0
+  act gh api graphql --silent -F subject="$1" \
+      -f query='mutation($subject: ID!) { addReaction(input: {subjectId: $subject, content: THUMBS_UP}) { clientMutationId } }' \
+      || echo "::warning::Could not acknowledge the refusal."
+}
+
+# Whether the check of this name on the head, completed after a time, says in its title or in what
+# its summary shows that it did not review.
+check_refused() {
+  local found
+  found="$(NAME="$1" PATTERN="$2" AFTER="$3" gh api --paginate \
+      "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
+      --jq '.check_runs[] | select(.name == env.NAME and .status == "completed" and .completed_at >= env.AFTER)
+          | select((.output.title // "") + " " + ((.output.summary // "") | split("<!--")[0] // "")
+              | test(env.PATTERN)) | .id')"
+  [[ -n "${found}" ]]
+}
+
 # Acknowledges a refusal, then asks the next reviewer, once for each head.
 hand_over() {
   local refusal="$1" command="$2"
-  act gh api graphql --silent -F subject="${refusal}" \
-      -f query='mutation($subject: ID!) { addReaction(input: {subjectId: $subject, content: THUMBS_UP}) { clientMutationId } }' \
-      || echo "::warning::Could not acknowledge the refusal."
+  acknowledge "${refusal}"
   if [[ -n "$(requested_at "${command}")" ]]; then
     echo "${command} was already requested for ${sha}."
     return
@@ -77,9 +96,33 @@ if [[ -n "${codex_asked}" ]]; then
   [[ -z "${refusal}" ]] || hand_over "${refusal}" '@sourcery-ai review'
 fi
 
-# Whatever Sourcery says it is sorry for (a limit, too large a diff), it has not reviewed.
+# Whatever Sourcery says it is sorry for (a limit, too large a diff), it has not reviewed.  At its
+# limit it may say so in its check only.  A check skipped for want of a label is not a refusal.
 sourcery_asked="$(requested_at '@sourcery-ai review')"
 if [[ -n "${sourcery_asked}" ]]; then
   refusal="$(refusal_after "${sourcery}" '^Sorry' "${sourcery_asked}")"
-  [[ -z "${refusal}" ]] || hand_over "${refusal}" '@coderabbitai review'
+  if [[ -n "${refusal}" ]] || check_refused 'Sourcery review' 'reached its review limit' "${sourcery_asked}"; then
+    hand_over "${refusal}" '@coderabbitai review'
+  fi
+fi
+
+# CodeRabbit is the last one: when it is limited too, say so once.
+coderabbit_asked="$(requested_at '@coderabbitai review')"
+if [[ -n "${coderabbit_asked}" ]]; then
+  refusal="$(refusal_after "${coderabbit}" 'Review limit reached|Rate Limit Exceeded' "${coderabbit_asked}")"
+  limited_status="$(gh api "repos/${REPOSITORY}/commits/${sha}/status" \
+      --jq '.statuses[] | select(.context == "CodeRabbit" and .description == "Review rate limited") | .id')"
+  if [[ -n "${refusal}" || -n "${limited_status}" ]] \
+      || check_refused 'CodeRabbit' 'Review rate limited' "${coderabbit_asked}"; then
+    acknowledge "${refusal}"
+    notice="<!-- review-fallback exhausted ${sha} -->"
+    if jq --exit-status --arg notice "${notice}" 'any(.[]; .body | contains($notice))' <<< "${said}" > /dev/null; then
+      echo "It was already said that no reviewer is left for ${sha}."
+    else
+      act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+          -f body="No reviewer could review ${sha}: Codex, Sourcery and CodeRabbit are at their limits. Ask one of them again later.
+
+${notice}"
+    fi
+  fi
 fi

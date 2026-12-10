@@ -2,7 +2,11 @@
 
 Codex reviews first.  When it answers that its usage limit is reached, the action gives that answer
 a thumbs up and comments `@sourcery-ai review`.  When Sourcery answers that it is sorry (a limit, a
-diff too large), the action gives that a thumbs up too and comments `@coderabbitai review`.  Each
+diff too large), the action gives that a thumbs up too and comments `@coderabbitai review`.  At its limit Sourcery may say so in the
+summary of its `Sourcery review` check only, which counts too; a check skipped because the pull
+request lacks the review label does not.  When CodeRabbit is rate limited as well (comment, check
+or status), one comment says that no reviewer is left.  The workflow has to start on the `check_run`
+event as well, as a check posts no comment.  Each
 reviewer is asked once for each head.  The `merge` action merges on the approval of any of them.
 
 It reads the whole pull request rather than the event which started it, so starting it twice does
