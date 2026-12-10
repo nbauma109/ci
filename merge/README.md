@@ -12,6 +12,8 @@ action may be started again, and tells why in a notice):
 - It is open, not a draft, from the same repository, opened by the owner, and into the default branch.
 - The reviewer has commented a receipt of the verdict, for the head which is merged, or the last
   verdict of one of the `approvers` is an approval of that head.  The approval gets a hooray.
+  A Sourcery comment review saying that the changes look great, with no assessment holding the
+  approval back, counts as one.
 - It has no `hold` label.
 - Every check run and status of the head has completed with success, neutral or skipped, and the
   check named by `required-check` (the last job of the flow of the pull request) has succeeded.

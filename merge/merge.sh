@@ -55,12 +55,19 @@ while IFS=$'\t' read -r comment commit; do
 done <<< "${verdicts}"
 
 # The approval of a fallback reviewer counts too: its last verdict, if it is about this head.
+# Sourcery sometimes only comments that the changes look great, without approving: that counts, but
+# not when its assessment holds the approval back.
+praise="Hey - I've reviewed your changes and they look great!"
 for approver in ${APPROVERS}; do
   approval="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
-      --jq '.[]' | jq -rs --arg login "${approver}" --arg sha "${sha}" \
-      '[.[] | select(.user.login == $login
-          and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
-          | last | select(.state == "APPROVED" and .commit_id == $sha) | .node_id')"
+      --jq '.[]' | jq -rs --arg login "${approver}" --arg sha "${sha}" --arg praise "${praise}" \
+      'def summary: (.body // "") | split("<details>")[0] // "" | split("<!--")[0] // "";
+      def praised: .user.login == "sourcery-ai[bot]" and (summary | startswith($praise))
+          and ((summary | contains("Sourcery assessment") | not) or (summary | contains("**Approved.**")));
+      [.[] | select(.user.login == $login
+          and ((.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))
+              or ((.body // "") | startswith("Hey - "))))]
+          | last | select((.state == "APPROVED" or praised) and .commit_id == $sha) | .node_id')"
   if [[ -n "${approval}" ]]; then
     clean=true
     act gh api graphql --silent -F subject="${approval}" \
