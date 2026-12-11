@@ -6,13 +6,16 @@
 # wait as long as a Retry-After header says.
 #
 # Environment: REPOSITORY (owner/name), VERSION, MODULE (artifact of a multi-module build, empty for
-# a single module), JITPACK_TIMEOUT, JITPACK_DELAY and JITPACK_MAX_DELAY (seconds).  Writes jitpack-publication.pom and
-# jitpack-build.log in the current directory.
+# a single module), JITPACK_TIMEOUT, JITPACK_DELAY and JITPACK_MAX_DELAY (seconds), and JITPACK_OUT (a folder
+# of its own for the files, the current directory if unset).  Writes jitpack-publication.pom and
+# jitpack-build.log there.
 set -euo pipefail
 
 # First of all, so that a refused input never leaves the log of an earlier use to be uploaded, and
-# never write through a link which something else left there.
-rm -rf -- jitpack-publication.pom jitpack-build.log jitpack-status.json
+# never write through a link which something else left there.  Only files of the three names are
+# removed, in the folder of the action: nothing of the workspace of the caller is touched.
+cd "${JITPACK_OUT:-.}"
+rm -f -- jitpack-publication.pom jitpack-build.log jitpack-status.json
 
 [[ "${REPOSITORY:?}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository" >&2; exit 2; }
 # JitPack writes the slashes of a tag as tildes.

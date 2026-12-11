@@ -22,12 +22,19 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Make a folder for the log
+      id: out
+      shell: bash
+      # Its own folder, so that no file of the workspace is read, replaced or removed.
+      run: echo "dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/jitpack.XXXXXX")" >> "${GITHUB_OUTPUT}"
+
     - name: Trigger JitPack build and capture log
       shell: bash
       env:
         REPOSITORY: ${{ github.repository }}
         VERSION: ${{ inputs.version }}
         MODULE: ${{ inputs.module }}
+        JITPACK_OUT: ${{ steps.out.outputs.dir }}
         JITPACK_TIMEOUT: ${{ inputs.timeout }}
         # Set here so that variables of the calling workflow cannot change the pace.
         JITPACK_DELAY: '30'
@@ -39,5 +46,5 @@ runs:
       uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.artifact-name }}
-        path: jitpack-build.log
+        path: ${{ steps.out.outputs.dir }}/jitpack-build.log
         if-no-files-found: warn

@@ -119,8 +119,8 @@ PUB_RETRY=3600 run 503 && fail 'a publication wait which does not fit fails'
 STATUS=Error STATUS_RETRY=3600 run 404 && fail 'a failed build with a wait fails'
 ! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the wait after a failed build'
 
-# A folder where the log goes is removed, not uploaded.
-rm -f jitpack-build.log; mkdir jitpack-build.log; : > jitpack-build.log/other
-run 200 || fail 'a folder in the place of the log'
-[[ -f jitpack-build.log ]] || fail 'the log replaces the folder'
+# The files go to the folder of the action, and nothing else is removed.
+mkdir jpout; : > keep.log; : > jpout/jitpack-build.log
+JITPACK_OUT=jpout run 200 || fail 'a folder of its own'
+[[ -f jpout/jitpack-build.log && -e keep.log ]] || fail 'the files are in the folder'
 echo 'jitpack tests passed'
