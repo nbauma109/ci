@@ -98,7 +98,7 @@ conflict_table() {
 }
 
 report_conflicts() {
-  local number="$1" branch="$2" base_sha="$3" head_sha="$4" existing id previous body status
+  local number="$1" branch="$2" base_sha="$3" head_sha="$4" kind="$5" existing id previous body status label
   local -a files=() raw=()
   # Merge in the same direction as GitHub; preserve raw path bytes.
   if git merge-tree --write-tree --name-only --no-messages -z "${head_sha}" "${base_sha}" > "${tmp}/tree"; then
@@ -131,10 +131,12 @@ report_conflicts() {
   fi
   {
     echo "${body}"
+    # The name of the branch of a fork is chosen by anyone.
+    label="$(markdown_label "${branch}")" || return 1
     echo "### ⚠️ \`${DEFAULT_BRANCH}\` cannot be merged into this branch"
     echo
     echo "Merging [\`${base_sha:0:7}\`](${SERVER}/${REPOSITORY}/commit/${base_sha}) of \`${DEFAULT_BRANCH}\`" \
-        "into [\`${head_sha:0:7}\`](${SERVER}/${REPOSITORY}/commit/${head_sha}) of \`${branch}\` conflicts in" \
+        "into [\`${head_sha:0:7}\`](${SERVER}/${REPOSITORY}/commit/${head_sha}) of <code>${label}</code> conflicts in" \
         "${#files[@]} file(s):"
     echo
     conflict_table "${number}" "${base_sha}" "${head_sha}" "${files[@]}" || return 1
@@ -143,7 +145,11 @@ report_conflicts() {
     echo
     echo '```bash'
     echo "git fetch origin"
-    printf 'git switch -- %q\n' "${branch}"
+    if [[ "${kind}" == "fork" ]]; then
+      echo "gh pr checkout ${number}"
+    else
+      printf 'git switch -- %q\n' "${branch}"
+    fi
     printf 'git merge -- %q\n' "origin/${DEFAULT_BRANCH}"
     echo "# resolve the conflicts, then commit and push"
     echo '```'
@@ -166,6 +172,67 @@ report_merge() {
   clear_conflicts "${number}"
 }
 
+# Whether a commit holds the default branch, as it was when the run started.
+holds_default() {
+  local sha="$1" behind
+  behind="$(gh api "repos/${REPOSITORY}/compare/${base_sha}...${sha}" --jq '.behind_by')" || return 1
+  [[ "${behind}" == "0" ]]
+}
+
+# Whether the head of a pull request, as it is now, is another one than the given one and holds the
+# default branch: someone else brought it up to date.  The conflicts reported are then gone.
+moved_up_to_date() {
+  local number="$1" head_sha="$2" new_sha
+  new_sha="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.head.sha')" || return 1
+  [[ "${new_sha}" != "${head_sha}" ]] || return 1
+  holds_default "${new_sha}" || return 1
+  clear_conflicts "${number}"
+}
+
+# Merges the default branch into the branch of a fork, which only the "Update branch" of the pull
+# request reaches.  It answers before the merge is made: the head is polled for it.  Returns 3 on a
+# conflict.
+update_fork() {
+  local number="$1" head_sha="$2" new_sha parents first second attempt target
+  # "Update branch" merges whatever the pull request targets when it is asked.
+  target="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.base.ref')" || return 1
+  if [[ "${target}" != "${DEFAULT_BRANCH}" ]]; then
+    echo "Pull request ${number}: it no longer targets ${DEFAULT_BRANCH}, it is left alone."
+    return 0
+  fi
+  if ! gh api --method PUT "repos/${REPOSITORY}/pulls/${number}/update-branch" \
+      -f expected_head_sha="${head_sha}" --silent 2> "${tmp}/error"; then
+    if grep -qi 'merge conflict' "${tmp}/error"; then
+      return 3
+    fi
+    if moved_up_to_date "${number}" "${head_sha}"; then
+      return 0
+    fi
+    echo "::error::Pull request ${number} is not updated: $(cat "${tmp}/error")"
+    return 1
+  fi
+  for (( attempt = 0; attempt < 30; attempt++ )); do
+    sleep 2
+    new_sha="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.head.sha')" || return 1
+    [[ "${new_sha}" != "${head_sha}" ]] || continue
+    parents="$(gh api "repos/${REPOSITORY}/commits/${new_sha}" --jq '[.parents[].sha] | join(" ")')" || return 1
+    read -r first second <<< "${parents}"
+    # A merge of ours brings the default branch in, whatever someone else may have merged.
+    if [[ "${first}" == "${head_sha}" && -n "${second}" ]] && holds_default "${second}"; then
+      report_merge "${number}" "${second}" "${new_sha}" || return 1
+      return 0
+    fi
+    # Someone else pushed: there is no merge of ours to report.
+    if moved_up_to_date "${number}" "${head_sha}"; then
+      return 0
+    fi
+    echo "::error::Pull request ${number}: its head moved, and is still behind ${DEFAULT_BRANCH}."
+    return 1
+  done
+  echo "::error::Pull request ${number}: the update was accepted, but its head did not move."
+  return 1
+}
+
 clear_conflicts() {
   local number="$1" existing id
   # The conflicts it reported are gone.
@@ -181,10 +248,9 @@ base_sha="$(git rev-parse "origin/${DEFAULT_BRANCH}")"
 
 pull_requests="$(gh api --method GET --paginate "repos/${REPOSITORY}/pulls" \
     -f state=open -f base="${DEFAULT_BRANCH}" -f per_page=100 \
-    --jq '.[] | select(.head.repo.full_name == env.REPOSITORY and ([.labels[].name] | index("hold") | not))
-        | [.number, .head.ref, .user.login, .head.sha] | @tsv')"
+    --jq '.[] | select(.head.repo != null and ([.labels[].name] | index("hold") | not)) | .number')"
 
-while IFS=$'\t' read -r number branch author head_sha; do
+while read -r number; do
   [[ -n "${number}" ]] || continue
   if [[ -n "${ONLY}" && "${number}" != "${ONLY}" ]]; then
     continue
@@ -192,12 +258,12 @@ while IFS=$'\t' read -r number branch author head_sha; do
 
   # Re-read the PR so closed, held, retargeted or updated PRs are not acted upon
   # using the initial listing.
-  if ! current="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq 'select(.state == "open" and .base.ref == env.DEFAULT_BRANCH and .head.repo.full_name == env.REPOSITORY and ([.labels[].name] | index("hold") | not)) | [.head.ref, .user.login, .head.sha] | @tsv')"; then
+  if ! current="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq 'select(.state == "open" and .base.ref == env.DEFAULT_BRANCH and .head.repo != null and ([.labels[].name] | index("hold") | not)) | [.head.ref, .user.login, .head.sha, (if .head.repo.full_name == env.REPOSITORY then "same" elif .maintainer_can_modify then "fork" else "closed" end)] | @tsv')"; then
     failures=$((failures + 1))
     continue
   fi
   [[ -n "${current}" ]] || continue
-  IFS=$'\t' read -r branch author head_sha <<< "${current}"
+  IFS=$'\t' read -r branch author head_sha kind <<< "${current}"
   if ! behind="$(gh api "repos/${REPOSITORY}/compare/${base_sha}...${head_sha}" --jq '.behind_by')"; then
     failures=$((failures + 1))
     continue
@@ -219,6 +285,11 @@ while IFS=$'\t' read -r number branch author head_sha; do
     fi
   fi
 
+  if [[ "${kind}" == "closed" ]]; then
+    echo "Pull request ${number}: its fork does not allow edits by maintainers, it is left alone."
+    continue
+  fi
+
   if [[ "${author}" == "dependabot[bot]" ]]; then
     echo "Pull request ${number}: asking Dependabot to rebase."
     gh api --method POST "repos/${REPOSITORY}/issues/${number}/comments" \
@@ -227,7 +298,16 @@ while IFS=$'\t' read -r number branch author head_sha; do
   fi
 
   echo "Pull request ${number}: merging ${DEFAULT_BRANCH} into ${branch}."
-  if merged="$(gh api --method POST "repos/${REPOSITORY}/merges" -f base="${branch}" -f head="${base_sha}" \
+  conflict=false
+  if [[ "${kind}" == "fork" ]]; then
+    status=0
+    update_fork "${number}" "${head_sha}" || status=$?
+    case "${status}" in
+      0) ;;
+      3) conflict=true ;;
+      *) failures=$((failures + 1)) ;;
+    esac
+  elif merged="$(gh api --method POST "repos/${REPOSITORY}/merges" -f base="${branch}" -f head="${base_sha}" \
       -f commit_message="Merge ${DEFAULT_BRANCH} into ${branch}" 2> "${tmp}/error")"; then
     merge_sha="$(jq -r '.sha // empty' <<< "${merged:-null}")"
     if [[ -n "${merge_sha}" ]]; then
@@ -236,16 +316,24 @@ while IFS=$'\t' read -r number branch author head_sha; do
       clear_conflicts "${number}" || failures=$((failures + 1))
     fi
   elif grep -q 'HTTP 409' "${tmp}/error"; then
-    # The head may have moved since the comparison. Fetch it again for diagnosis.
-    if ! head_sha="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.head.sha')" ||
-       ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "${head_sha}"; then
-      failures=$((failures + 1))
-      continue
-    fi
-    report_conflicts "${number}" "${branch}" "${base_sha}" "${head_sha}" || failures=$((failures + 1))
+    conflict=true
   else
     echo "::error::Pull request ${number} is not updated: $(cat "${tmp}/error")"
     failures=$((failures + 1))
+  fi
+
+  if [[ "${conflict}" == true ]]; then
+    # The head and the default branch may have moved since the comparison. Fetch them again for
+    # diagnosis, and report the commits fetched; the ref of the pull request reaches the commits of
+    # a fork too.
+    if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" ||
+       ! conflict_base="$(git rev-parse --verify "origin/${DEFAULT_BRANCH}")" ||
+       ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "refs/pull/${number}/head" ||
+       ! head_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"; then
+      failures=$((failures + 1))
+      continue
+    fi
+    report_conflicts "${number}" "${branch}" "${conflict_base}" "${head_sha}" "${kind}" || failures=$((failures + 1))
   fi
 done <<< "${pull_requests}"
 
