@@ -4,12 +4,15 @@ Brings the open pull requests up to date with the default branch.
 
 - **Dependabot pull request:** comments `@dependabot rebase`.
 - **Any other pull request:** merges the default branch into its branch through the API of GitHub.
+  For one from a fork, this is the "Update branch" of the pull request, which needs the fork to
+  allow edits by maintainers.
   - Success: a comment starting with ✅ links the commit of the default branch and the merge commit.
   - Conflict: a comment lists the files in conflict in a table of short links (the file on each side
     and its diff), with the commands to resolve them locally.  It is edited in place, and left alone
     if nothing changed.  A merge which succeeds later deletes it.
 - **Left alone:** a pull request whose checks have all passed (it is about to be merged, or waits for
-  its Codex review), one labelled `hold`, one from a fork, and one already up to date.
+  its Codex review), one labelled `hold`, one from a fork which does not allow edits by maintainers (those of
+  organisations never do), and one already up to date.
 
 No code of a pull request is run: the script only merges and reads the names of the files in conflict.
 

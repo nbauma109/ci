@@ -14,10 +14,19 @@ set -eu
 echo "$*" >> "$LOG"
 case "$*" in
   *'api user'*) echo owner ;;
+  *'pulls/3/update-branch'*)
+    case "$CASE" in
+      fork-conflict) echo 'gh: merge conflict between base and head (HTTP 422)' >&2; exit 1 ;;
+      fork-refused) echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1 ;;
+    esac
+    : > "$LOG.updated" ;;
+  *'pulls/3 --jq .head.sha'*) if [[ -e "$LOG.updated" && "$CASE" == fork ]]; then echo merged-sha; else echo "$HEAD_SHA"; fi ;;
+  *'commits/merged-sha --jq'*) echo "$HEAD_SHA base-sha" ;;
+  *'pulls/3 '*) printf 'feature\tstranger\t%s\t%s\n' "$HEAD_SHA" "$([[ "$CASE" == fork-closed ]] && echo closed || echo fork)" ;;
   *'pulls/'*'--jq .head.sha'*) echo "$HEAD_SHA" ;;
-  *'pulls/1'*) printf 'feature\towner\t%s\n' "$HEAD_SHA" ;;
-  *'pulls/2'*) printf 'feature2\towner\t%s\n' "$HEAD_SHA" ;;
-  *'pulls -f'*) printf '1\tfeature\towner\t%s\n2\tfeature2\towner\t%s\n' "$HEAD_SHA" "$HEAD_SHA" ;;
+  *'pulls/1 '*) printf 'feature\towner\t%s\tsame\n' "$HEAD_SHA" ;;
+  *'pulls/2 '*) printf 'feature2\towner\t%s\tsame\n' "$HEAD_SHA" ;;
+  *'pulls -f'*) if [[ "$CASE" == fork* ]]; then echo 3; else printf '1\n2\n'; fi ;;
   *'/compare/'*) echo 1 ;;
   *'/check-runs?'*) [[ "$CASE" != checks-error ]] || exit 1; [[ "$CASE" != passed ]] || printf 'build\tcompleted\tsuccess\n' ;;
   *'/status?'*) : ;;
@@ -32,7 +41,8 @@ case "$*" in
   *) echo "Unexpected invocation: $*" >&2; exit 1 ;;
 esac
 MOCK
-chmod +x "$tmp/bin/gh"
+printf '#!/usr/bin/env bash\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH"
 git init -q -b main "$tmp/repo"
 cd "$tmp/repo"
@@ -49,11 +59,15 @@ export HEAD_SHA="$(git rev-parse HEAD)"
 git switch -q main
 echo base > "$file"
 git commit -qam base
+git update-ref refs/pull/1/head "$HEAD_SHA"
+git update-ref refs/pull/2/head "$HEAD_SHA"
+git update-ref refs/pull/3/head "$HEAD_SHA"
 git remote add origin .
 run_case() {
   export CASE="$1"
   local expected="$2" status=0
   : > "$LOG"
+  rm -f -- "$LOG.updated"
   bash "$script" || status=$?
   [[ "$status" == "$expected" ]]
 }
@@ -68,4 +82,16 @@ grep -q '1 file(s)' "$BODY"
 grep -q 'caf%C3%A9%7Cfile.txt' "$BODY"
 grep -q 'café&#124;file.txt' "$BODY"
 grep -q -- 'git switch -- feature' "$BODY"
+# A fork is updated through its pull request, never through the branches of the repository.
+run_case fork 0
+grep -q "pulls/3/update-branch -f expected_head_sha=$HEAD_SHA" "$LOG"
+grep -q 'issues/3/comments -F body=' "$LOG"
+grep -q 'Merged `main`' "$BODY"
+if grep -q '/merges' "$LOG"; then echo 'Unexpected merge' >&2; exit 1; fi
+run_case fork-closed 0
+if grep -q 'update-branch' "$LOG"; then echo 'Unexpected update' >&2; exit 1; fi
+run_case fork-conflict 0
+grep -q -- 'gh pr checkout 3' "$BODY"
+run_case fork-refused 1
+run_case fork-stuck 1
 echo "All regression tests passed."
