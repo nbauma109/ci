@@ -88,11 +88,13 @@ JITPACK_TIMEOUT='a[$(touch injected)]' run 200 && fail 'a timeout which is no nu
 JITPACK_TIMEOUT=5 run 429 && fail 'a Retry-After beyond the deadline fails'
 ! grep -q 'build.log' "$LOG" || fail 'a refusing JitPack is left alone'
 
-echo 'jitpack tests passed'
 
 # A line of the log which looks like a workflow command is not passed on as one.
 BUILD_LOG='::error::pretend' run 200 || fail 'a log with workflow commands'
-! grep -q '^::' "$tmp/out" || fail 'the log cannot give commands to the runner'
+[[ "$(grep -c '^::' "$tmp/out")" == 2 ]] || fail 'the log cannot give commands to the runner'
+grep -q '^::stop-commands::' "$tmp/out" || fail 'the commands are stopped for the display'
+tail -n1 "$tmp/out" | grep -Eq '^::[0-9a-f]{32}::$' || fail 'the commands are resumed'
+grep -qx '| ::error::pretend' "$tmp/out" || fail 'the log is shown'
 grep -qx '::error::pretend' jitpack-build.log || fail 'the log is kept as it is'
 
 # The status is not asked before the wait which the publication asks for.
@@ -108,3 +110,17 @@ grep -qx 'sleep 11' "$LOG" || fail 'the Retry-After of the status is obeyed'
 run 200
 JITPACK_TIMEOUT=0 run 200 && fail 'a timeout of zero fails'
 [[ ! -e jitpack-build.log ]] || fail 'a refused input leaves the old log behind'
+
+# A wait which does not fit holds for the log, whatever the code.
+STATUS_RETRY=3600 run 502 && fail 'a wait which does not fit fails'
+! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the wait'
+PUB_RETRY=3600 run 503 && fail 'a publication wait which does not fit fails'
+! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the publication wait'
+STATUS=Error STATUS_RETRY=3600 run 404 && fail 'a failed build with a wait fails'
+! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the wait after a failed build'
+
+# A folder where the log goes is removed, not uploaded.
+rm -f jitpack-build.log; mkdir jitpack-build.log; : > jitpack-build.log/other
+run 200 || fail 'a folder in the place of the log'
+[[ -f jitpack-build.log ]] || fail 'the log replaces the folder'
+echo 'jitpack tests passed'

@@ -12,7 +12,7 @@ set -euo pipefail
 
 # First of all, so that a refused input never leaves the log of an earlier use to be uploaded, and
 # never write through a link which something else left there.
-rm -f jitpack-publication.pom jitpack-build.log jitpack-status.json
+rm -rf -- jitpack-publication.pom jitpack-build.log jitpack-status.json
 
 [[ "${REPOSITORY:?}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository" >&2; exit 2; }
 # JitPack writes the slashes of a tag as tildes.
@@ -100,12 +100,15 @@ while true; do
       code=429
     elif [[ "${state}" == 200 ]] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"Error"' jitpack-status.json; then
       echo "JitPack reports that the build failed" >&2
+      # A wait which was asked for holds before the log is asked for too.
+      if [[ -n "${after}" ]] && ! pause "${after}"; then refused=true; fi
       break
     fi
   fi
   if ! pause "${after}"; then
     echo "JitPack did not publish in time" >&2
-    [[ "${code}" != 429 ]] || refused=true
+    # Any wait which JitPack asked for and which does not fit holds for the log as well.
+    [[ "${code}" != 429 && -z "${after}" ]] || refused=true
     break
   fi
 done
@@ -119,8 +122,14 @@ fi
 
 # Without --retry-delay curl backs off by itself and obeys Retry-After.  The log goes to the file,
 # and is shown with a prefix on each line: a line which starts with two colons would otherwise be
-# taken by the runner for one of its workflow commands.
+# taken by the runner for one of its workflow commands; the commands are also stopped for the time
+# of the display, as the older form of them is found anywhere in a line.
 curl --proto '=https' --fail --silent --show-error --location --retry 7 --retry-all-errors \
     --retry-max-time 600 --max-time 120 --output jitpack-build.log "${base}/${VERSION}/build.log" || result=1
-if [[ -f jitpack-build.log ]]; then sed 's/^/| /' jitpack-build.log; fi
+if [[ -f jitpack-build.log ]]; then
+  stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  echo "::stop-commands::${stop_token}"
+  tr -d '\r' < jitpack-build.log | sed 's/^/| /'
+  echo "::${stop_token}::"
+fi
 exit "${result}"
