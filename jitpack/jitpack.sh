@@ -11,8 +11,13 @@
 set -euo pipefail
 
 [[ "${REPOSITORY:?}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository" >&2; exit 2; }
-[[ "${VERSION:?}" =~ ^[A-Za-z0-9_.+-]+$ ]] || { echo "Invalid version" >&2; exit 2; }
+# JitPack writes the slashes of a tag as tildes.
+: "${VERSION:?}"
+VERSION="${VERSION//\//~}"
+[[ "${VERSION}" =~ ^[A-Za-z0-9_.+~-]+$ ]] || { echo "Invalid version" >&2; exit 2; }
 [[ "${MODULE:-}" =~ ^[A-Za-z0-9_.-]*$ ]] || { echo "Invalid module" >&2; exit 2; }
+# Checked before any arithmetic, which would evaluate whatever it is given.
+[[ "${TIMEOUT:-1200}" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid timeout" >&2; exit 2; }
 
 owner="${REPOSITORY%%/*}"
 name="${REPOSITORY#*/}"
@@ -25,20 +30,27 @@ fi
 status_url="https://jitpack.io/api/builds/com.github.${owner}/${name}/${VERSION}"
 delay="${DELAY:-30}"
 max_delay="${MAX_DELAY:-120}"
-deadline=$((SECONDS + ${TIMEOUT:-1200}))
+deadline=$((SECONDS + 10#${TIMEOUT:-1200}))
 headers="$(mktemp)"
 trap 'rm -f "${headers}"' EXIT
+# Never write through a link which something else left there.
+rm -f jitpack-publication.pom jitpack-build.log jitpack-status.json
 
 fetch() { # url output max-time: prints the HTTP status, 000 without an answer
   local url="$1" output="$2" max_time="$3"
+  local left=$((deadline - SECONDS))
+  if ((left < max_time)); then max_time=$((left > 1 ? left : 1)); fi
   : > "${headers}"
   curl --proto '=https' --silent --show-error --location --max-time "${max_time}" \
       --dump-header "${headers}" --output "${output}" --write-out '%{http_code}' "${url}" || true
 }
 
-pause() { # waits the longer of the current delay and Retry-After, or fails at the deadline
-  local after wait="${delay}"
-  after="$(tr -d '\r' < "${headers}" | awk 'tolower($1) == "retry-after:" && $2 ~ /^[0-9]+$/ { s = $2 } END { print s }')"
+retry_after() { # the seconds of the Retry-After header of the last answer, if any
+  tr -d '\r' < "${headers}" | awk 'tolower($1) == "retry-after:" && $2 ~ /^[0-9]+$/ { s = $2 } END { print s }'
+}
+
+pause() { # waits the longer of the current delay and $1 seconds, or fails at the deadline
+  local after="$1" wait="${delay}"
   if [[ -n "${after}" && "${after}" -gt "${wait}" ]]; then wait="${after}"; fi
   ((SECONDS + wait < deadline)) || return 1
   echo "Next look in ${wait}s"
@@ -47,6 +59,7 @@ pause() { # waits the longer of the current delay and Retry-After, or fails at t
 }
 
 result=1
+refused=false
 while true; do
   code="$(fetch "${artifact}" jitpack-publication.pom 420)"
   echo "Publication: HTTP ${code}"
@@ -54,6 +67,7 @@ while true; do
     result=0
     break
   fi
+  after="$(retry_after)"
   if [[ "${code}" != 429 ]]; then
     state="$(fetch "${status_url}" jitpack-status.json 60)"
     if [[ "${state}" == 200 ]] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"Error"' jitpack-status.json; then
@@ -61,9 +75,19 @@ while true; do
       break
     fi
   fi
-  pause || { echo "JitPack did not publish in time" >&2; break; }
+  if ! pause "${after}"; then
+    echo "JitPack did not publish in time" >&2
+    [[ "${code}" != 429 ]] || refused=true
+    break
+  fi
 done
 rm -f jitpack-status.json
+
+# JitPack asked to be left alone for longer than there is time: do not ask for the log.
+if [[ "${refused}" == true ]]; then
+  echo "JitPack refused the last request: the log is not asked for" | tee jitpack-build.log
+  exit 1
+fi
 
 # Without --retry-delay curl backs off by itself and obeys Retry-After.
 curl --proto '=https' --fail --silent --show-error --location --retry 7 --retry-all-errors \

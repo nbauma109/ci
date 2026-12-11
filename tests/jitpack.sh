@@ -25,7 +25,9 @@ case "$url" in
   */build.log) echo 'the log' ;;
 esac
 MOCK
-chmod +x "$tmp/bin/curl"
+# Waiting is recorded among the requests, not done.
+printf '#!/usr/bin/env bash\necho "sleep $1" >> "$LOG"\n' > "$tmp/bin/sleep"
+chmod +x "$tmp/bin/curl" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH" LOG="$tmp/requests" CODES="$tmp/codes" STATUS=Queued
 export REPOSITORY=owner/repo VERSION=abc123 DELAY=0 MAX_DELAY=0 TIMEOUT=60
 cd "$tmp"
@@ -40,7 +42,7 @@ grep -q '^https://jitpack.io/com/github/owner/repo/abc123/repo-abc123.pom$' "$LO
 [[ "$(cat jitpack-build.log)" == 'the log' ]] || fail 'the log is kept'
 
 run 429 200 || fail '429 is waited out'
-grep -q 'Next look in 2s' "$tmp/out" || fail 'Retry-After is obeyed'
+[[ "$(sed -n '2p' "$LOG")" == 'sleep 2' && "$(sed -n '3p' "$LOG")" == *.pom ]] || fail 'Retry-After is obeyed'
 ! grep -q '/api/builds/' "$LOG" || fail 'nothing else is asked after a 429'
 
 MODULE=part run 200 || fail 'module'
@@ -51,4 +53,14 @@ grep -q 'build failed' "$tmp/out" || fail 'a failed build is reported'
 
 TIMEOUT=0 run 502 && fail 'the deadline fails'
 grep -q 'in time' "$tmp/out" || fail 'the deadline is reported'
+VERSION=release/1.0 run 200 || fail 'a tag with a slash'
+grep -q '/release~1.0/repo-release~1.0.pom$' "$LOG" || fail 'slashes become tildes'
+
+TIMEOUT=08 run 200 || fail 'a timeout with a leading zero'
+TIMEOUT='a[$(touch injected)]' run 200 && fail 'a timeout which is no number fails'
+[[ ! -e injected ]] || fail 'the timeout is not evaluated'
+
+TIMEOUT=1 run 429 && fail 'a Retry-After beyond the deadline fails'
+! grep -q 'build.log' "$LOG" || fail 'a refusing JitPack is left alone'
+
 echo 'jitpack tests passed'
