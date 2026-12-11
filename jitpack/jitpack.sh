@@ -30,9 +30,10 @@ headers="$(mktemp)"
 trap 'rm -f "${headers}"' EXIT
 
 fetch() { # url output max-time: prints the HTTP status, 000 without an answer
+  local url="$1" output="$2" max_time="$3"
   : > "${headers}"
-  curl --proto '=https' --silent --show-error --location --max-time "$3" \
-      --dump-header "${headers}" --output "$2" --write-out '%{http_code}' "$1" || true
+  curl --proto '=https' --silent --show-error --location --max-time "${max_time}" \
+      --dump-header "${headers}" --output "${output}" --write-out '%{http_code}' "${url}" || true
 }
 
 pause() { # waits the longer of the current delay and Retry-After, or fails at the deadline
