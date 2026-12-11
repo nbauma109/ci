@@ -19,7 +19,7 @@ case "$url" in
   *.pom)
     code="$(head -n1 "$CODES")"
     [[ "$(wc -l < "$CODES")" -le 1 ]] || sed -i.bak 1d "$CODES"
-    [[ "$code" != 429 ]] || printf 'Retry-After: 2\r\n' > "$headers"
+    [[ "$code" != 429 ]] || printf 'Retry-After: %s\r\n' "${RETRY_AFTER:-7}" > "$headers"
     printf '%s' "$code" ;;
   */api/builds/*)
     [[ "${API_CODE:-200}" != 429 ]] || printf 'Retry-After: 3\r\n' > "$headers"
@@ -31,7 +31,7 @@ MOCK
 printf '#!/usr/bin/env bash\necho "sleep $1" >> "$LOG"\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/curl" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH" LOG="$tmp/requests" CODES="$tmp/codes" STATUS=Queued
-export REPOSITORY=owner/repo VERSION=abc123 DELAY=0 MAX_DELAY=0 TIMEOUT=60
+export REPOSITORY=owner/repo VERSION=abc123 JITPACK_DELAY=2 JITPACK_MAX_DELAY=5 JITPACK_TIMEOUT=60
 cd "$tmp"
 fail() { echo "FAILED: $1" >&2; cat "$tmp/out" "$LOG" >&2; exit 1; }
 run() { # codes of the publication
@@ -47,12 +47,25 @@ grep -q '^https://jitpack.io/com/github/owner/repo/abc123/repo-abc123.pom$' "$LO
 API_CODE=429 run 502 200 || fail 'a refused status request is waited out'
 grep -qx 'sleep 3' "$LOG" || fail 'the Retry-After of the status is obeyed'
 
-DELAY='a[$(touch injected)]' run 200 && fail 'a delay which is no number fails'
+run 502 502 502 502 200 || fail 'a long build is waited for'
+[[ "$(grep '^sleep' "$LOG" | tr '\n' ' ')" == 'sleep 2 sleep 4 sleep 5 sleep 5 ' ]] || fail 'the waits grow up to the longest'
+
+JITPACK_DELAY=0 run 200 && fail 'a delay of zero fails'
+JITPACK_DELAY='a[$(touch injected)]' run 200 && fail 'a delay which is no number fails'
 [[ ! -e injected ]] || fail 'the delay is not evaluated'
 
 run 429 200 || fail '429 is waited out'
-[[ "$(sed -n '2p' "$LOG")" == 'sleep 2' && "$(sed -n '3p' "$LOG")" == *.pom ]] || fail 'Retry-After is obeyed'
+[[ "$(sed -n '2p' "$LOG")" == 'sleep 7' && "$(sed -n '3p' "$LOG")" == *.pom ]] || fail 'Retry-After is obeyed'
 ! grep -q '/api/builds/' "$LOG" || fail 'nothing else is asked after a 429'
+
+RETRY_AFTER=08 run 429 200 || fail 'a Retry-After with a leading zero'
+grep -qx 'sleep 8' "$LOG" || fail 'it is read as base 10'
+
+# Only GNU date reads the date form, which is what the runners have.
+if date -d 'Thu, 01 Jan 1970 00:00:00 GMT' +%s >/dev/null 2>&1; then
+  RETRY_AFTER="$(LC_ALL=C date -u -d '+20 seconds' '+%a, %d %b %Y %H:%M:%S GMT')" run 429 200 || fail 'a Retry-After date'
+  grep -qE '^sleep (1[5-9]|20)$' "$LOG" || fail 'the date is waited for'
+fi
 
 MODULE=part run 200 || fail 'module'
 grep -q '/owner/repo/part/abc123/part-abc123.pom$' "$LOG" || fail 'module address'
@@ -60,16 +73,16 @@ grep -q '/owner/repo/part/abc123/part-abc123.pom$' "$LOG" || fail 'module addres
 STATUS=Error run 404 && fail 'a failed build fails'
 grep -q 'build failed' "$tmp/out" || fail 'a failed build is reported'
 
-TIMEOUT=0 run 502 && fail 'the deadline fails'
+JITPACK_TIMEOUT=2 run 502 && fail 'the deadline fails'
 grep -q 'in time' "$tmp/out" || fail 'the deadline is reported'
 VERSION=release/1.0 run 200 || fail 'a tag with a slash'
 grep -q '/release~1.0/repo-release~1.0.pom$' "$LOG" || fail 'slashes become tildes'
 
-TIMEOUT=08 run 200 || fail 'a timeout with a leading zero'
-TIMEOUT='a[$(touch injected)]' run 200 && fail 'a timeout which is no number fails'
+JITPACK_TIMEOUT=08 run 200 || fail 'a timeout with a leading zero'
+JITPACK_TIMEOUT='a[$(touch injected)]' run 200 && fail 'a timeout which is no number fails'
 [[ ! -e injected ]] || fail 'the timeout is not evaluated'
 
-TIMEOUT=1 run 429 && fail 'a Retry-After beyond the deadline fails'
+JITPACK_TIMEOUT=5 run 429 && fail 'a Retry-After beyond the deadline fails'
 ! grep -q 'build.log' "$LOG" || fail 'a refusing JitPack is left alone'
 
 echo 'jitpack tests passed'

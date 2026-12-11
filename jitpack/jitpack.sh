@@ -6,7 +6,7 @@
 # wait as long as a Retry-After header says.
 #
 # Environment: REPOSITORY (owner/name), VERSION, MODULE (artifact of a multi-module build, empty for
-# a single module), TIMEOUT, DELAY and MAX_DELAY (seconds).  Writes jitpack-publication.pom and
+# a single module), JITPACK_TIMEOUT, JITPACK_DELAY and JITPACK_MAX_DELAY (seconds).  Writes jitpack-publication.pom and
 # jitpack-build.log in the current directory.
 set -euo pipefail
 
@@ -18,8 +18,13 @@ VERSION=${VERSION//\//$tilde}
 [[ "${VERSION}" =~ ^[A-Za-z0-9_.+~-]+$ ]] || { echo "Invalid version" >&2; exit 2; }
 [[ "${MODULE:-}" =~ ^[A-Za-z0-9_.-]*$ ]] || { echo "Invalid module" >&2; exit 2; }
 # Checked before any arithmetic, which would evaluate whatever it is given.
-for seconds in "${TIMEOUT:-1200}" "${DELAY:-30}" "${MAX_DELAY:-120}"; do
-  [[ "${seconds}" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid number of seconds" >&2; exit 2; }
+timeout="${JITPACK_TIMEOUT:-1200}"
+delay="${JITPACK_DELAY:-30}"
+max_delay="${JITPACK_MAX_DELAY:-120}"
+for seconds in "${timeout}" "${delay}" "${max_delay}"; do
+  # Zero would ask JitPack in a tight loop.
+  [[ "${seconds}" =~ ^[0-9]{1,6}$ ]] && ((10#${seconds} > 0)) \
+      || { echo "Invalid number of seconds" >&2; exit 2; }
 done
 
 owner="${REPOSITORY%%/*}"
@@ -31,10 +36,9 @@ else
   artifact="${base}/${VERSION}/${name}-${VERSION}.pom"
 fi
 status_url="https://jitpack.io/api/builds/com.github.${owner}/${name}/${VERSION}"
-delay=$((10#${DELAY:-30}))
-max_delay=$((10#${MAX_DELAY:-120}))
-start=${SECONDS}
-deadline=$((start + 10#${TIMEOUT:-1200}))
+delay=$((10#${delay}))
+max_delay=$((10#${max_delay}))
+deadline=$((SECONDS + 10#${timeout}))
 headers="$(mktemp)"
 trap 'rm -f "${headers}"' EXIT
 # Never write through a link which something else left there.
@@ -44,15 +48,23 @@ fetch() { # url output max-time: prints the HTTP status, 000 without an answer
   local url="$1" output="$2" max_time="$3"
   local left=$((deadline - SECONDS))
   : > "${headers}"
-  # Ask nothing once the time is up, but for the first request.
-  if ((left <= 0 && SECONDS > start)); then echo 000; return; fi
-  if ((left < max_time)); then max_time=$((left > 1 ? left : 1)); fi
+  # Ask nothing once the time is up.
+  if ((left <= 0)); then echo 000; return; fi
+  if ((left < max_time)); then max_time="${left}"; fi
   curl --proto '=https' --silent --show-error --location --max-time "${max_time}" \
       --dump-header "${headers}" --output "${output}" --write-out '%{http_code}' "${url}" || true
 }
 
 retry_after() { # the seconds of the Retry-After header of the last answer, if any
-  tr -d '\r' < "${headers}" | awk 'tolower($1) == "retry-after:" && $2 ~ /^[0-9]+$/ { s = $2 } END { print s }'
+  local value then
+  value="$(tr -d '\r' < "${headers}" \
+      | awk 'tolower($1) == "retry-after:" { sub(/^[^:]*:[ \t]*/, ""); v = $0 } END { print v }')"
+  if [[ "${value}" =~ ^[0-9]{1,9}$ ]]; then
+    echo $((10#${value}))
+  elif [[ "${value}" == *GMT ]] && then="$(date -d "${value}" +%s 2>/dev/null)"; then
+    # The other form of the header: the time before which not to ask again.
+    echo $((then - $(date +%s)))
+  fi
 }
 
 pause() { # waits the longer of the current delay and $1 seconds, or fails at the deadline

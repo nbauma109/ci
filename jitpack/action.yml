@@ -15,6 +15,10 @@ inputs:
     description: Seconds to wait for the publication
     required: false
     default: '1200'
+  artifact-name:
+    description: Name of the artifact which keeps the log, to tell apart several uses in one run
+    required: false
+    default: jitpack-build-log
 runs:
   using: composite
   steps:
@@ -24,13 +28,16 @@ runs:
         REPOSITORY: ${{ github.repository }}
         VERSION: ${{ inputs.version }}
         MODULE: ${{ inputs.module }}
-        TIMEOUT: ${{ inputs.timeout }}
+        JITPACK_TIMEOUT: ${{ inputs.timeout }}
+        # Set here so that variables of the calling workflow cannot change the pace.
+        JITPACK_DELAY: '30'
+        JITPACK_MAX_DELAY: '120'
       run: bash "${GITHUB_ACTION_PATH}/jitpack.sh"
 
     - name: Upload JitPack log
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: jitpack-build-log
+        name: ${{ inputs.artifact-name }}
         path: jitpack-build.log
         if-no-files-found: warn

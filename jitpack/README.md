@@ -15,3 +15,5 @@ JitPack answers HTTP 429 to a runner which asks too often, and goes on building 
 the request which started the build.  The action therefore looks again after 30, 60, then every 120
 seconds, waits longer when `Retry-After` says so, and stops early when the status of the build is
 `Error`.
+
+A workflow which uses the action more than once in a run gives each use its own `artifact-name`.
