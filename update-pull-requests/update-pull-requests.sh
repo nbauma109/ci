@@ -172,14 +172,21 @@ report_merge() {
   clear_conflicts "${number}"
 }
 
+# Whether a commit holds the default branch, as it was when the run started.
+holds_default() {
+  local sha="$1" behind
+  behind="$(gh api "repos/${REPOSITORY}/compare/${base_sha}...${sha}" --jq '.behind_by')" || return 1
+  [[ "${behind}" == "0" ]]
+}
+
 # Whether the head of a pull request, as it is now, is another one than the given one and holds the
-# default branch: someone else brought it up to date.
+# default branch: someone else brought it up to date.  The conflicts reported are then gone.
 moved_up_to_date() {
-  local number="$1" head_sha="$2" new_sha behind
+  local number="$1" head_sha="$2" new_sha
   new_sha="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.head.sha')" || return 1
   [[ "${new_sha}" != "${head_sha}" ]] || return 1
-  behind="$(gh api "repos/${REPOSITORY}/compare/${base_sha}...${new_sha}" --jq '.behind_by')" || return 1
-  [[ "${behind}" == "0" ]]
+  holds_default "${new_sha}" || return 1
+  clear_conflicts "${number}"
 }
 
 # Merges the default branch into the branch of a fork, which only the "Update branch" of the pull
@@ -210,7 +217,8 @@ update_fork() {
     [[ "${new_sha}" != "${head_sha}" ]] || continue
     parents="$(gh api "repos/${REPOSITORY}/commits/${new_sha}" --jq '[.parents[].sha] | join(" ")')" || return 1
     read -r first second <<< "${parents}"
-    if [[ "${first}" == "${head_sha}" && -n "${second}" ]]; then
+    # A merge of ours brings the default branch in, whatever someone else may have merged.
+    if [[ "${first}" == "${head_sha}" && -n "${second}" ]] && holds_default "${second}"; then
       report_merge "${number}" "${second}" "${new_sha}" || return 1
       return 0
     fi
@@ -315,14 +323,17 @@ while read -r number; do
   fi
 
   if [[ "${conflict}" == true ]]; then
-    # The head may have moved since the comparison. Fetch it again for diagnosis, and report the
-    # commit fetched; the ref of the pull request reaches the commits of a fork too.
-    if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "refs/pull/${number}/head" ||
+    # The head and the default branch may have moved since the comparison. Fetch them again for
+    # diagnosis, and report the commits fetched; the ref of the pull request reaches the commits of
+    # a fork too.
+    if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" ||
+       ! conflict_base="$(git rev-parse --verify "origin/${DEFAULT_BRANCH}")" ||
+       ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "refs/pull/${number}/head" ||
        ! head_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"; then
       failures=$((failures + 1))
       continue
     fi
-    report_conflicts "${number}" "${branch}" "${base_sha}" "${head_sha}" "${kind}" || failures=$((failures + 1))
+    report_conflicts "${number}" "${branch}" "${conflict_base}" "${head_sha}" "${kind}" || failures=$((failures + 1))
   fi
 done <<< "${pull_requests}"
 

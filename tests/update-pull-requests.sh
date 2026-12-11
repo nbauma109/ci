@@ -33,7 +33,7 @@ case "$*" in
       esac
     fi ;;
   *'commits/current-sha --jq'*|*'commits/behind-sha --jq'*) echo someone-elses-sha ;;
-  *'...current-sha'*) echo 0 ;;
+  *'...current-sha'*|*'...base-sha'*) echo 0 ;;
   *'commits/merged-sha --jq'*) echo "$HEAD_SHA base-sha" ;;
   *'pulls/3 '*) printf 'feature\tstranger\t%s\t%s\n' "$HEAD_SHA" "$([[ "$CASE" == fork-closed ]] && echo closed || echo fork)" ;;
   *'pulls/'*'--jq .head.sha'*) echo "$HEAD_SHA" ;;
@@ -108,8 +108,11 @@ run_case fork-closed 0
 unchanged
 run_case fork-retargeted 0
 unchanged
-run_case fork-raced 0
-run_case fork-pushed 0
+for raced in fork-raced fork-pushed; do
+  run_case "$raced" 0
+  if grep -q -- '--method POST' "$LOG"; then echo 'Unexpected merge report' >&2; exit 1; fi
+  grep -q -- '--method DELETE' "$LOG"
+done
 run_case fork-pushed-behind 1
 run_case fork-conflict 0
 grep -q -- 'gh pr checkout 3' "$BODY"
