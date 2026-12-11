@@ -14,13 +14,26 @@ set -eu
 echo "$*" >> "$LOG"
 case "$*" in
   *'api user'*) echo owner ;;
-  *'pulls/3/update-branch'*)
+  *'--method PUT repos/test/repo/pulls/3/update-branch'*)
     case "$CASE" in
-      fork-conflict) echo 'gh: merge conflict between base and head (HTTP 422)' >&2; exit 1 ;;
+      fork-conflict) echo 'gh: Merge conflict between base and head (HTTP 422)' >&2; exit 1 ;;
       fork-refused) echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1 ;;
+      fork-raced) : > "$LOG.updated"; echo 'gh: expected head sha did not match (HTTP 422)' >&2; exit 1 ;;
     esac
     : > "$LOG.updated" ;;
-  *'pulls/3 --jq .head.sha'*) if [[ -e "$LOG.updated" && "$CASE" == fork ]]; then echo merged-sha; else echo "$HEAD_SHA"; fi ;;
+  *'pulls/3 --jq .base.ref'*) if [[ "$CASE" == fork-retargeted ]]; then echo other; else echo main; fi ;;
+  *'pulls/3 --jq .head.sha'*)
+    if [[ ! -e "$LOG.updated" ]]; then echo "$HEAD_SHA"
+    else
+      case "$CASE" in
+        fork) echo merged-sha ;;
+        fork-raced|fork-pushed) echo current-sha ;;
+        fork-pushed-behind) echo behind-sha ;;
+        *) echo "$HEAD_SHA" ;;
+      esac
+    fi ;;
+  *'commits/current-sha --jq'*|*'commits/behind-sha --jq'*) echo someone-elses-sha ;;
+  *'...current-sha'*) echo 0 ;;
   *'commits/merged-sha --jq'*) echo "$HEAD_SHA base-sha" ;;
   *'pulls/3 '*) printf 'feature\tstranger\t%s\t%s\n' "$HEAD_SHA" "$([[ "$CASE" == fork-closed ]] && echo closed || echo fork)" ;;
   *'pulls/'*'--jq .head.sha'*) echo "$HEAD_SHA" ;;
@@ -88,8 +101,16 @@ grep -q "pulls/3/update-branch -f expected_head_sha=$HEAD_SHA" "$LOG"
 grep -q 'issues/3/comments -F body=' "$LOG"
 grep -q 'Merged `main`' "$BODY"
 if grep -q '/merges' "$LOG"; then echo 'Unexpected merge' >&2; exit 1; fi
+unchanged() {
+  if grep -qE 'update-branch|/merges|--method (POST|PATCH|DELETE|PUT)' "$LOG"; then echo 'Unexpected change' >&2; exit 1; fi
+}
 run_case fork-closed 0
-if grep -q 'update-branch' "$LOG"; then echo 'Unexpected update' >&2; exit 1; fi
+unchanged
+run_case fork-retargeted 0
+unchanged
+run_case fork-raced 0
+run_case fork-pushed 0
+run_case fork-pushed-behind 1
 run_case fork-conflict 0
 grep -q -- 'gh pr checkout 3' "$BODY"
 run_case fork-refused 1

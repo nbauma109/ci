@@ -172,15 +172,34 @@ report_merge() {
   clear_conflicts "${number}"
 }
 
+# Whether the head of a pull request, as it is now, is another one than the given one and holds the
+# default branch: someone else brought it up to date.
+moved_up_to_date() {
+  local number="$1" head_sha="$2" new_sha behind
+  new_sha="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.head.sha')" || return 1
+  [[ "${new_sha}" != "${head_sha}" ]] || return 1
+  behind="$(gh api "repos/${REPOSITORY}/compare/${base_sha}...${new_sha}" --jq '.behind_by')" || return 1
+  [[ "${behind}" == "0" ]]
+}
+
 # Merges the default branch into the branch of a fork, which only the "Update branch" of the pull
 # request reaches.  It answers before the merge is made: the head is polled for it.  Returns 3 on a
 # conflict.
 update_fork() {
-  local number="$1" head_sha="$2" new_sha parents first second attempt
+  local number="$1" head_sha="$2" new_sha parents first second attempt target
+  # "Update branch" merges whatever the pull request targets when it is asked.
+  target="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.base.ref')" || return 1
+  if [[ "${target}" != "${DEFAULT_BRANCH}" ]]; then
+    echo "Pull request ${number}: it no longer targets ${DEFAULT_BRANCH}, it is left alone."
+    return 0
+  fi
   if ! gh api --method PUT "repos/${REPOSITORY}/pulls/${number}/update-branch" \
       -f expected_head_sha="${head_sha}" --silent 2> "${tmp}/error"; then
-    if grep -q 'merge conflict' "${tmp}/error"; then
+    if grep -qi 'merge conflict' "${tmp}/error"; then
       return 3
+    fi
+    if moved_up_to_date "${number}" "${head_sha}"; then
+      return 0
     fi
     echo "::error::Pull request ${number} is not updated: $(cat "${tmp}/error")"
     return 1
@@ -191,11 +210,16 @@ update_fork() {
     [[ "${new_sha}" != "${head_sha}" ]] || continue
     parents="$(gh api "repos/${REPOSITORY}/commits/${new_sha}" --jq '[.parents[].sha] | join(" ")')" || return 1
     read -r first second <<< "${parents}"
-    # Anything else was pushed by someone else: there is no merge of ours to report.
     if [[ "${first}" == "${head_sha}" && -n "${second}" ]]; then
       report_merge "${number}" "${second}" "${new_sha}" || return 1
+      return 0
     fi
-    return 0
+    # Someone else pushed: there is no merge of ours to report.
+    if moved_up_to_date "${number}" "${head_sha}"; then
+      return 0
+    fi
+    echo "::error::Pull request ${number}: its head moved, and is still behind ${DEFAULT_BRANCH}."
+    return 1
   done
   echo "::error::Pull request ${number}: the update was accepted, but its head did not move."
   return 1
@@ -291,10 +315,10 @@ while read -r number; do
   fi
 
   if [[ "${conflict}" == true ]]; then
-    # The head may have moved since the comparison. Fetch it again for diagnosis; the ref of the
-    # pull request reaches the commits of a fork too.
-    if ! head_sha="$(gh api "repos/${REPOSITORY}/pulls/${number}" --jq '.head.sha')" ||
-       ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "refs/pull/${number}/head"; then
+    # The head may have moved since the comparison. Fetch it again for diagnosis, and report the
+    # commit fetched; the ref of the pull request reaches the commits of a fork too.
+    if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --quiet origin "refs/pull/${number}/head" ||
+       ! head_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"; then
       failures=$((failures + 1))
       continue
     fi
