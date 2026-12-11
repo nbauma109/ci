@@ -13,7 +13,8 @@ set -euo pipefail
 [[ "${REPOSITORY:?}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository" >&2; exit 2; }
 # JitPack writes the slashes of a tag as tildes.
 : "${VERSION:?}"
-VERSION="${VERSION//\//~}"
+tilde='~' # a literal one: newer versions of bash would expand it to the home folder
+VERSION=${VERSION//\//$tilde}
 [[ "${VERSION}" =~ ^[A-Za-z0-9_.+~-]+$ ]] || { echo "Invalid version" >&2; exit 2; }
 [[ "${MODULE:-}" =~ ^[A-Za-z0-9_.-]*$ ]] || { echo "Invalid module" >&2; exit 2; }
 # Checked before any arithmetic, which would evaluate whatever it is given.
