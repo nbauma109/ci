@@ -12,6 +12,7 @@ and a README.  Workflows pin them with `@v1`.
 | `review-threads-gate` | Requires that every review thread is resolved |
 | `review-fallback` | Asks Sourcery, then CodeRabbit, when the reviewer before cannot review |
 | `request-codex-review` | Asks Codex to review the head, once per commit, with the token of the owner |
+| `jitpack` | Has JitPack build a revision and waits for it without being refused (HTTP 429) |
 | `update-pull-requests` | Brings the open pull requests up to date with the default branch |
 
 The jobs which use them (their `needs`, `if`, permissions and timeouts) stay in each repository's

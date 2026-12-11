@@ -1,5 +1,6 @@
 Actions shared by the repositories of nbauma109.  Pin a tag (`@v1`) in the workflows which use them.
 
+- [jitpack](jitpack/README.md)
 - [update-pull-requests](update-pull-requests/README.md)
 - [review-fallback](review-fallback/README.md)
 - [request-codex-review](request-codex-review/README.md)

@@ -1,0 +1,54 @@
+name: JitPack build
+description: >-
+  Has JitPack build a revision, waits for its publication without asking so often that JitPack
+  refuses the runner (HTTP 429), and keeps the log of the build as an artifact.
+inputs:
+  version:
+    description: Commit or tag to build
+    required: false
+    default: ${{ github.event.pull_request.head.sha || (github.ref_type == 'tag' && github.ref_name) || github.sha }}
+  module:
+    description: Artifact to wait for, of a build with several modules (empty for a single module)
+    required: false
+    default: ''
+  timeout:
+    description: Seconds to wait for the publication
+    required: false
+    default: '1200'
+  artifact-name:
+    description: Name of the artifact which keeps the log, to tell apart several uses in one run
+    required: false
+    default: jitpack-build-log
+runs:
+  using: composite
+  steps:
+    - name: Make a folder for the log
+      id: out
+      shell: bash
+      # Its own folder, so that no file of the workspace is read, replaced or removed.
+      run: |
+        # A separate assignment, so that a failure of mktemp stops the step: inside the echo it would not.
+        dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/jitpack.XXXXXX")"
+        echo "dir=${dir}" >> "${GITHUB_OUTPUT}"
+
+    - name: Trigger JitPack build and capture log
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.repository }}
+        VERSION: ${{ inputs.version }}
+        MODULE: ${{ inputs.module }}
+        JITPACK_OUT: ${{ steps.out.outputs.dir }}
+        JITPACK_TIMEOUT: ${{ inputs.timeout }}
+        # Set here so that variables of the calling workflow cannot change the pace.
+        JITPACK_DELAY: '30'
+        JITPACK_MAX_DELAY: '120'
+      run: bash "${GITHUB_ACTION_PATH}/jitpack.sh"
+
+    - name: Upload JitPack log
+      # Without the folder nothing was run, and there is nothing to upload.
+      if: always() && steps.out.outputs.dir != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.out.outputs.dir }}/jitpack-build.log
+        if-no-files-found: warn
