@@ -35,6 +35,8 @@ chmod +x "$tmp/bin/curl" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH" LOG="$tmp/requests" CODES="$tmp/codes" STATUS=Queued
 export REPOSITORY=owner/repo VERSION=abc123 JITPACK_DELAY=2 JITPACK_MAX_DELAY=5 JITPACK_TIMEOUT=60
 cd "$tmp"
+log_request='build.log'
+asked_for_log() { grep -q "${log_request}" "$LOG"; }
 fail() { echo "FAILED: $1" >&2; cat "$tmp/out" "$LOG" >&2; exit 1; }
 run() { # codes of the publication
   printf '%s\n' "$@" > "$CODES"; : > "$LOG"
@@ -86,7 +88,7 @@ JITPACK_TIMEOUT='a[$(touch injected)]' run 200 && fail 'a timeout which is no nu
 [[ ! -e injected ]] || fail 'the timeout is not evaluated'
 
 JITPACK_TIMEOUT=5 run 429 && fail 'a Retry-After beyond the deadline fails'
-! grep -q 'build.log' "$LOG" || fail 'a refusing JitPack is left alone'
+! asked_for_log || fail 'a refusing JitPack is left alone'
 
 
 # A line of the log which looks like a workflow command is not passed on as one.
@@ -113,11 +115,11 @@ JITPACK_TIMEOUT=0 run 200 && fail 'a timeout of zero fails'
 
 # A wait which does not fit holds for the log, whatever the code.
 STATUS_RETRY=3600 run 502 && fail 'a wait which does not fit fails'
-! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the wait'
+! asked_for_log || fail 'the log is not asked for before the wait'
 PUB_RETRY=3600 run 503 && fail 'a publication wait which does not fit fails'
-! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the publication wait'
+! asked_for_log || fail 'the log is not asked for before the publication wait'
 STATUS=Error STATUS_RETRY=3600 run 404 && fail 'a failed build with a wait fails'
-! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before the wait after a failed build'
+! asked_for_log || fail 'the log is not asked for before the wait after a failed build'
 
 # The files go to the folder of the action, and nothing else is removed.
 mkdir jpout; : > keep.log; : > jpout/jitpack-build.log
@@ -126,8 +128,8 @@ JITPACK_OUT=jpout run 200 || fail 'a folder of its own'
 # A wait which comes with a successful publication holds for the log.
 PUB_RETRY=9 run 200 || fail 'a publication with a Retry-After'
 grep -qx 'sleep 9' "$LOG" || fail 'the wait is made before the log'
-[[ "$(grep -n 'sleep 9' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'build.log' "$LOG" | cut -d: -f1)" ]] || fail 'the wait comes first'
+[[ "$(grep -n 'sleep 9' "$LOG" | cut -d: -f1)" -lt "$(grep -n "${log_request}" "$LOG" | cut -d: -f1)" ]] || fail 'the wait comes first'
 PUB_RETRY=3600 run 200 || fail 'a wait which does not fit still succeeds'
-! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before a wait which does not fit'
+! asked_for_log || fail 'the log is not asked for before a wait which does not fit'
 
 echo 'jitpack tests passed'
