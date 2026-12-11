@@ -26,7 +26,10 @@ runs:
       id: out
       shell: bash
       # Its own folder, so that no file of the workspace is read, replaced or removed.
-      run: echo "dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/jitpack.XXXXXX")" >> "${GITHUB_OUTPUT}"
+      run: |
+        # A separate assignment, so that a failure of mktemp stops the step: inside the echo it would not.
+        dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/jitpack.XXXXXX")"
+        echo "dir=${dir}" >> "${GITHUB_OUTPUT}"
 
     - name: Trigger JitPack build and capture log
       shell: bash
@@ -42,7 +45,8 @@ runs:
       run: bash "${GITHUB_ACTION_PATH}/jitpack.sh"
 
     - name: Upload JitPack log
-      if: always()
+      # Without the folder nothing was run, and there is nothing to upload.
+      if: always() && steps.out.outputs.dir != ''
       uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.artifact-name }}
