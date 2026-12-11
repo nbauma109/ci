@@ -87,6 +87,13 @@ while true; do
   echo "Publication: HTTP ${code}"
   if [[ "${code}" == 200 ]]; then
     result=0
+    # The log is another request: a wait which came with the answer holds for it too.
+    after="$(retry_after)"
+    if [[ -n "${after}" ]] && ! pause "${after}"; then
+      echo "JitPack asked to be left alone: the log is not asked for" | tee jitpack-build.log
+      rm -f jitpack-status.json
+      exit 0
+    fi
     break
   fi
   after="$(retry_after)"

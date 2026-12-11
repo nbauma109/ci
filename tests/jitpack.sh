@@ -20,7 +20,7 @@ case "$url" in
     code="$(head -n1 "$CODES")"
     [[ "$(wc -l < "$CODES")" -le 1 ]] || sed -i.bak 1d "$CODES"
     [[ "$code" != 429 ]] || printf 'Retry-After: %s\r\n' "${RETRY_AFTER:-7}" > "$headers"
-    [[ -z "${PUB_RETRY:-}" || "$code" == 200 ]] || printf 'Retry-After: %s\r\n' "$PUB_RETRY" > "$headers"
+    [[ -z "${PUB_RETRY:-}" ]] || printf 'Retry-After: %s\r\n' "$PUB_RETRY" > "$headers"
     printf '%s' "$code" ;;
   */api/builds/*)
     [[ "${API_CODE:-200}" != 429 ]] || printf 'Retry-After: 3\r\n' > "$headers"
@@ -123,4 +123,11 @@ STATUS=Error STATUS_RETRY=3600 run 404 && fail 'a failed build with a wait fails
 mkdir jpout; : > keep.log; : > jpout/jitpack-build.log
 JITPACK_OUT=jpout run 200 || fail 'a folder of its own'
 [[ -f jpout/jitpack-build.log && -e keep.log ]] || fail 'the files are in the folder'
+# A wait which comes with a successful publication holds for the log.
+PUB_RETRY=9 run 200 || fail 'a publication with a Retry-After'
+grep -qx 'sleep 9' "$LOG" || fail 'the wait is made before the log'
+[[ "$(grep -n 'sleep 9' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'build.log' "$LOG" | cut -d: -f1)" ]] || fail 'the wait comes first'
+PUB_RETRY=3600 run 200 || fail 'a wait which does not fit still succeeds'
+! grep -q 'build.log' "$LOG" || fail 'the log is not asked for before a wait which does not fit'
+
 echo 'jitpack tests passed'
