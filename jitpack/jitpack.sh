@@ -10,6 +10,10 @@
 # jitpack-build.log in the current directory.
 set -euo pipefail
 
+# First of all, so that a refused input never leaves the log of an earlier use to be uploaded, and
+# never write through a link which something else left there.
+rm -f jitpack-publication.pom jitpack-build.log jitpack-status.json
+
 [[ "${REPOSITORY:?}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Invalid repository" >&2; exit 2; }
 # JitPack writes the slashes of a tag as tildes.
 : "${VERSION:?}"
@@ -41,9 +45,6 @@ max_delay=$((10#${max_delay}))
 deadline=$((SECONDS + 10#${timeout}))
 headers="$(mktemp)"
 trap 'rm -f "${headers}"' EXIT
-# Never write through a link which something else left there.
-rm -f jitpack-publication.pom jitpack-build.log jitpack-status.json
-
 fetch() { # url output max-time: prints the HTTP status, 000 without an answer
   local url="$1" output="$2" max_time="$3"
   local left=$((deadline - SECONDS))
@@ -86,12 +87,17 @@ while true; do
     break
   fi
   after="$(retry_after)"
-  if [[ "${code}" != 429 ]]; then
+  # Do not ask the status of a build before the wait which the publication asked for is over.
+  if [[ "${code}" != 429 && -z "${after}" ]]; then
     state="$(fetch "${status_url}" jitpack-status.json 60)"
+    status_after="$(retry_after)"
+    if [[ -n "${status_after}" ]]; then
+      # Wait as long as this answer says, whatever its status.
+      after="${status_after}"
+    fi
     if [[ "${state}" == 429 ]]; then
-      # Wait as long as this answer says, and treat it as a refusal.
+      # A refusal.
       code=429
-      after="$(retry_after)"
     elif [[ "${state}" == 200 ]] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"Error"' jitpack-status.json; then
       echo "JitPack reports that the build failed" >&2
       break
@@ -111,7 +117,10 @@ if [[ "${refused}" == true ]]; then
   exit 1
 fi
 
-# Without --retry-delay curl backs off by itself and obeys Retry-After.
+# Without --retry-delay curl backs off by itself and obeys Retry-After.  The log goes to the file,
+# and is shown with a prefix on each line: a line which starts with two colons would otherwise be
+# taken by the runner for one of its workflow commands.
 curl --proto '=https' --fail --silent --show-error --location --retry 7 --retry-all-errors \
-    --retry-max-time 600 --max-time 120 "${base}/${VERSION}/build.log" 2>&1 | tee jitpack-build.log || result=1
+    --retry-max-time 600 --max-time 120 --output jitpack-build.log "${base}/${VERSION}/build.log" || result=1
+if [[ -f jitpack-build.log ]]; then sed 's/^/| /' jitpack-build.log; fi
 exit "${result}"

@@ -20,11 +20,13 @@ case "$url" in
     code="$(head -n1 "$CODES")"
     [[ "$(wc -l < "$CODES")" -le 1 ]] || sed -i.bak 1d "$CODES"
     [[ "$code" != 429 ]] || printf 'Retry-After: %s\r\n' "${RETRY_AFTER:-7}" > "$headers"
+    [[ -z "${PUB_RETRY:-}" || "$code" == 200 ]] || printf 'Retry-After: %s\r\n' "$PUB_RETRY" > "$headers"
     printf '%s' "$code" ;;
   */api/builds/*)
     [[ "${API_CODE:-200}" != 429 ]] || printf 'Retry-After: 3\r\n' > "$headers"
+    [[ -z "${STATUS_RETRY:-}" ]] || printf 'Retry-After: %s\r\n' "$STATUS_RETRY" > "$headers"
     printf '{"status" : "%s"}' "$STATUS" > "$out"; printf '%s' "${API_CODE:-200}" ;;
-  */build.log) echo 'the log' ;;
+  */build.log) printf '%s\n' "${BUILD_LOG:-the log}" > "$out" ;;
 esac
 MOCK
 # Waiting is recorded among the requests, not done.
@@ -42,6 +44,7 @@ run() { # codes of the publication
 run 502 200 || fail 'a build still going on is waited for'
 grep -q '^https://jitpack.io/com/github/owner/repo/abc123/repo-abc123.pom$' "$LOG" || fail 'single module'
 [[ "$(cat jitpack-build.log)" == 'the log' ]] || fail 'the log is kept'
+grep -qx '| the log' "$tmp/out" || fail 'the log is shown'
 [[ "$(grep -c '\.pom$' "$LOG")" == 2 ]] || fail 'the publication is asked for again'
 
 API_CODE=429 run 502 200 || fail 'a refused status request is waited out'
@@ -86,3 +89,22 @@ JITPACK_TIMEOUT=5 run 429 && fail 'a Retry-After beyond the deadline fails'
 ! grep -q 'build.log' "$LOG" || fail 'a refusing JitPack is left alone'
 
 echo 'jitpack tests passed'
+
+# A line of the log which looks like a workflow command is not passed on as one.
+BUILD_LOG='::error::pretend' run 200 || fail 'a log with workflow commands'
+! grep -q '^::' "$tmp/out" || fail 'the log cannot give commands to the runner'
+grep -qx '::error::pretend' jitpack-build.log || fail 'the log is kept as it is'
+
+# The status is not asked before the wait which the publication asks for.
+PUB_RETRY=9 run 503 200 || fail 'a Retry-After of the publication'
+! grep -q '/api/builds/' "$LOG" || fail 'the status waits for the publication'
+grep -qx 'sleep 9' "$LOG" || fail 'the Retry-After of the publication is obeyed'
+
+# The Retry-After of the status counts whatever its code.
+STATUS_RETRY=11 run 502 200 || fail 'a Retry-After of the status'
+grep -qx 'sleep 11' "$LOG" || fail 'the Retry-After of the status is obeyed'
+
+# A refused input leaves no log of an earlier use.
+run 200
+JITPACK_TIMEOUT=0 run 200 && fail 'a timeout of zero fails'
+[[ ! -e jitpack-build.log ]] || fail 'a refused input leaves the old log behind'
