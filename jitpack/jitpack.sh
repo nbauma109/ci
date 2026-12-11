@@ -18,7 +18,9 @@ VERSION=${VERSION//\//$tilde}
 [[ "${VERSION}" =~ ^[A-Za-z0-9_.+~-]+$ ]] || { echo "Invalid version" >&2; exit 2; }
 [[ "${MODULE:-}" =~ ^[A-Za-z0-9_.-]*$ ]] || { echo "Invalid module" >&2; exit 2; }
 # Checked before any arithmetic, which would evaluate whatever it is given.
-[[ "${TIMEOUT:-1200}" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid timeout" >&2; exit 2; }
+for seconds in "${TIMEOUT:-1200}" "${DELAY:-30}" "${MAX_DELAY:-120}"; do
+  [[ "${seconds}" =~ ^[0-9]{1,6}$ ]] || { echo "Invalid number of seconds" >&2; exit 2; }
+done
 
 owner="${REPOSITORY%%/*}"
 name="${REPOSITORY#*/}"
@@ -29,9 +31,10 @@ else
   artifact="${base}/${VERSION}/${name}-${VERSION}.pom"
 fi
 status_url="https://jitpack.io/api/builds/com.github.${owner}/${name}/${VERSION}"
-delay="${DELAY:-30}"
-max_delay="${MAX_DELAY:-120}"
-deadline=$((SECONDS + 10#${TIMEOUT:-1200}))
+delay=$((10#${DELAY:-30}))
+max_delay=$((10#${MAX_DELAY:-120}))
+start=${SECONDS}
+deadline=$((start + 10#${TIMEOUT:-1200}))
 headers="$(mktemp)"
 trap 'rm -f "${headers}"' EXIT
 # Never write through a link which something else left there.
@@ -40,8 +43,10 @@ rm -f jitpack-publication.pom jitpack-build.log jitpack-status.json
 fetch() { # url output max-time: prints the HTTP status, 000 without an answer
   local url="$1" output="$2" max_time="$3"
   local left=$((deadline - SECONDS))
-  if ((left < max_time)); then max_time=$((left > 1 ? left : 1)); fi
   : > "${headers}"
+  # Ask nothing once the time is up, but for the first request.
+  if ((left <= 0 && SECONDS > start)); then echo 000; return; fi
+  if ((left < max_time)); then max_time=$((left > 1 ? left : 1)); fi
   curl --proto '=https' --silent --show-error --location --max-time "${max_time}" \
       --dump-header "${headers}" --output "${output}" --write-out '%{http_code}' "${url}" || true
 }
@@ -71,7 +76,11 @@ while true; do
   after="$(retry_after)"
   if [[ "${code}" != 429 ]]; then
     state="$(fetch "${status_url}" jitpack-status.json 60)"
-    if [[ "${state}" == 200 ]] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"Error"' jitpack-status.json; then
+    if [[ "${state}" == 429 ]]; then
+      # Wait as long as this answer says, and treat it as a refusal.
+      code=429
+      after="$(retry_after)"
+    elif [[ "${state}" == 200 ]] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"Error"' jitpack-status.json; then
       echo "JitPack reports that the build failed" >&2
       break
     fi

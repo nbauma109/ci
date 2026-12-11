@@ -21,7 +21,9 @@ case "$url" in
     [[ "$(wc -l < "$CODES")" -le 1 ]] || sed -i.bak 1d "$CODES"
     [[ "$code" != 429 ]] || printf 'Retry-After: 2\r\n' > "$headers"
     printf '%s' "$code" ;;
-  */api/builds/*) printf '{"status" : "%s"}' "$STATUS" > "$out"; printf 200 ;;
+  */api/builds/*)
+    [[ "${API_CODE:-200}" != 429 ]] || printf 'Retry-After: 3\r\n' > "$headers"
+    printf '{"status" : "%s"}' "$STATUS" > "$out"; printf '%s' "${API_CODE:-200}" ;;
   */build.log) echo 'the log' ;;
 esac
 MOCK
@@ -40,6 +42,13 @@ run() { # codes of the publication
 run 502 200 || fail 'a build still going on is waited for'
 grep -q '^https://jitpack.io/com/github/owner/repo/abc123/repo-abc123.pom$' "$LOG" || fail 'single module'
 [[ "$(cat jitpack-build.log)" == 'the log' ]] || fail 'the log is kept'
+[[ "$(grep -c '\.pom$' "$LOG")" == 2 ]] || fail 'the publication is asked for again'
+
+API_CODE=429 run 502 200 || fail 'a refused status request is waited out'
+grep -qx 'sleep 3' "$LOG" || fail 'the Retry-After of the status is obeyed'
+
+DELAY='a[$(touch injected)]' run 200 && fail 'a delay which is no number fails'
+[[ ! -e injected ]] || fail 'the delay is not evaluated'
 
 run 429 200 || fail '429 is waited out'
 [[ "$(sed -n '2p' "$LOG")" == 'sleep 2' && "$(sed -n '3p' "$LOG")" == *.pom ]] || fail 'Retry-After is obeyed'
