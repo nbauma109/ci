@@ -16,6 +16,7 @@ filter='' previous=''
 for arg in "$@"; do [[ "$previous" != --jq ]] || filter="$arg"; previous="$arg"; done
 emit() { if [[ -n "$filter" ]]; then jq -rc "$filter" "$1"; else cat "$1"; fi; }
 case "$*" in
+  *viewerHasReacted*) for arg in "$@"; do case "$arg" in subject=*) ! grep -qxF "${arg#subject=}" "$DATA/acked" 2>/dev/null || echo THUMBS_UP ;; esac; done ;;
   *addReaction*|*'comments --silent'*|'pr merge'*) : ;;
   *'graphql'*) : ;;
   *'/issues/1/comments?'*) emit "$DATA/comments" ;;
@@ -85,6 +86,13 @@ given "$(comment owner "@coderabbitai review $SHA" 3)" ''
 fallback
 asked 'No reviewer could review' || fail 'the last limit is said'
 echo '{"check_runs":[]}' > "$tmp/checks"
+
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
+echo 'node-2026-01-01T00:02:00Z' > "$tmp/acked"
+fallback
+! asked '@sourcery-ai review' || fail 'an acknowledged limit is ignored'
+! grep -q 'addReaction' "$LOG" || fail 'it is not acknowledged again'
+: > "$tmp/acked"
 
 # The bug of jd-core 619 and 620: a limit answered one day, a clean verdict of the same head later.
 receipt="<!-- codex-review-receipt:v1 -->

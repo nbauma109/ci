@@ -67,11 +67,27 @@ requested_at() {
           | last | .at // empty' <<< "${said}"
 }
 
-# The node of the first refusal of a reviewer after a time: empty if there is none.
+# Whether the workflow has already given this a thumbs up: it has been dealt with.
+acknowledged() {
+  local mine
+  mine="$(gh api graphql -F subject="$1" \
+      -f query='query($subject: ID!) { node(id: $subject) { ... on Reactable { reactionGroups { content viewerHasReacted } } } }' \
+      --jq '.data.node.reactionGroups[] | select(.content == "THUMBS_UP" and .viewerHasReacted) | .content')"
+  [[ -n "${mine}" ]]
+}
+
+# The node of the first refusal of a reviewer after a time which has not been dealt with: empty if
+# there is none.
 refusal_after() {
-  jq -r --arg login "$1" --arg pattern "$2" --arg after "$3" \
-      '[.[] | select(.login == $login and .at >= $after and (.body | test($pattern)))] | first | .node // empty' \
-      <<< "${said}"
+  local node
+  while read -r node; do
+    [[ -n "${node}" ]] || continue
+    if ! acknowledged "${node}"; then
+      echo "${node}"
+      return
+    fi
+  done <<< "$(jq -r --arg login "$1" --arg pattern "$2" --arg after "$3" \
+      '.[] | select(.login == $login and .at >= $after and (.body | test($pattern))) | .node' <<< "${said}")"
 }
 
 # Gives a refusal a thumbs up.  A refusal made by a check alone has nothing to react to.
@@ -97,15 +113,16 @@ check_refused() {
 # Acknowledges a refusal, then asks the next reviewer, once for each head.
 hand_over() {
   local refusal="$1" command="$2"
-  acknowledge "${refusal}"
   if [[ -n "$(requested_at "${command}")" ]]; then
     echo "${command} was already requested for ${sha}."
-    return
-  fi
-  GH_TOKEN="${REQUEST_TOKEN}" act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-      -f body="${command}
+  else
+    GH_TOKEN="${REQUEST_TOKEN}" act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+        -f body="${command}
 
 <!-- review-fallback ${sha} -->"
+  fi
+  # The thumbs up says that the refusal has been dealt with, so it comes after the request.
+  acknowledge "${refusal}"
 }
 
 codex_asked="$(requested_at '@codex review')"
