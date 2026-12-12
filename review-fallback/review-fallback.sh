@@ -70,8 +70,8 @@ requested_at() {
 
 # Whether the workflow has already given this a thumbs up: it has been dealt with.
 acknowledged() {
-  local mine
-  mine="$(gh api graphql -F subject="$1" \
+  local subject="$1" mine
+  mine="$(gh api graphql -F subject="${subject}" \
       -f query='query($subject: ID!) { node(id: $subject) { ... on Reactable { reactionGroups { content viewerHasReacted } } } }' \
       --jq '.data.node.reactionGroups[] | select(.content == "THUMBS_UP" and .viewerHasReacted) | .content')"
   [[ -n "${mine}" ]]
@@ -80,21 +80,22 @@ acknowledged() {
 # The node of the first refusal of a reviewer after a time which has not been dealt with: empty if
 # there is none.
 refusal_after() {
-  local node
+  local login="$1" pattern="$2" after="$3" node
   while read -r node; do
     [[ -n "${node}" ]] || continue
     if ! acknowledged "${node}"; then
       echo "${node}"
       return
     fi
-  done <<< "$(jq -r --arg login "$1" --arg pattern "$2" --arg after "$3" \
+  done <<< "$(jq -r --arg login "${login}" --arg pattern "${pattern}" --arg after "${after}" \
       '.[] | select(.login == $login and .at >= $after and (.body | test($pattern))) | .node' <<< "${said}")"
 }
 
 # Gives a refusal a thumbs up.  A refusal made by a check alone has nothing to react to.
 acknowledge() {
-  [[ -n "$1" ]] || return 0
-  act gh api graphql --silent -F subject="$1" \
+  local subject="$1"
+  [[ -n "${subject}" ]] || return 0
+  act gh api graphql --silent -F subject="${subject}" \
       -f query='mutation($subject: ID!) { addReaction(input: {subjectId: $subject, content: THUMBS_UP}) { clientMutationId } }' \
       || echo "::warning::Could not acknowledge the refusal."
 }
