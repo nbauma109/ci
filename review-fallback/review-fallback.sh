@@ -43,9 +43,10 @@ said="$( {
           state: .state, commit: .commit_id}'
 } | jq -s 'sort_by(.at)')"
 
-# A head which a reviewer has reviewed needs no other one: an older refusal of this same head, left
-# in the conversation, must not ask again.  Codex names the commit in its receipt, whatever its
-# verdict; the others say it by approving, or Sourcery by a review summary.
+# Once the head has been reviewed, no other reviewer is asked, even though an earlier usage limit
+# answer or refusal about the same head is still in the conversation.  A review of the head is a Codex
+# receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or a review
+# summary of Sourcery.
 if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
     --arg coderabbit "${coderabbit}" \
     'any(.[];
