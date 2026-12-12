@@ -4,7 +4,7 @@
 #
 # The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
 # REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, APPROVERS, IGNORE_CHECK, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
-# DELETE_BRANCH and DRY_RUN.  No code of the pull request is checked out or run.
+# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE and DRY_RUN.  No code of the pull request is checked out or run.
 set -euo pipefail
 
 # Says why the pull request is not merged, and ends there: it may be merged on a later call.
@@ -31,9 +31,24 @@ esac
 pull_request="$(gh api "repos/${REPOSITORY}/pulls/${PULL_REQUEST}")"
 jq --exit-status '.state == "open" and (.draft | not)' <<< "${pull_request}" > /dev/null \
     || leave "it is not open for merging."
-jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --arg base "${DEFAULT_BRANCH}" \
+# The pull request of a contributor is one from a fork, by someone whose work is already part of the
+# repository, or who collaborates on it.  Its conditions are stricter, further down.
+contributor=false
+if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --arg base "${DEFAULT_BRANCH}" \
     '.head.repo.full_name == $repository and .user.login == $owner and .base.ref == $base' \
-    <<< "${pull_request}" > /dev/null || leave "only the owner's pull requests into ${DEFAULT_BRANCH} are merged."
+    <<< "${pull_request}" > /dev/null; then
+  if [[ "${CONTRIBUTORS:-false}" != true ]] || ! jq --exit-status --arg repository "${REPOSITORY}" \
+      --arg base "${DEFAULT_BRANCH}" '.head.repo != null and .head.repo.full_name != $repository
+          and .base.ref == $base and (.author_association | IN("COLLABORATOR", "MEMBER", "CONTRIBUTOR"))' \
+      <<< "${pull_request}" > /dev/null; then
+    leave "only the owner's pull requests into ${DEFAULT_BRANCH} are merged."
+  fi
+  contributor=true
+  # Only the reviewer counts for them, and their branch is in the fork: a branch of the same name
+  # here is another one.
+  APPROVERS=''
+  DELETE_BRANCH=false
+fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
 branch="$(jq -r '.head.ref' <<< "${pull_request}")"
 
@@ -94,7 +109,14 @@ statuses="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/status?per_pag
 failed="$(printf '%s\n%s\n' "${results}" "${statuses}" | sed '/^$/d' \
     | awk -F '\t' '$2 != "completed" || $3 !~ /^(success|neutral|skipped)$/')"
 [[ -z "${failed}" ]] || leave "not every check of ${sha} has passed: ${failed//$'\n'/; }"
-if [[ -n "${REQUIRED_CHECK}" ]]; then
+if "${contributor}"; then
+  # Their runs may wait for an approval and have no check at all yet, so the gates are named.
+  while IFS= read -r check; do
+    [[ -n "${check}" ]] || continue
+    grep -qxF "${check}"$'\tcompleted\tsuccess\tgithub-actions' <<< "${results}" \
+        || leave "the check '${check}' of ${sha} has not succeeded."
+  done <<< "${CONTRIBUTOR_CHECKS}"
+elif [[ -n "${REQUIRED_CHECK}" ]]; then
   # The last job of the flow only succeeds once every condition of the flow is there.
   grep -qF "${REQUIRED_CHECK}"$'\tcompleted\tsuccess\t' <<< "${results}" \
       || leave "the pull request flow of ${sha} is not complete."
@@ -112,6 +134,21 @@ unresolved="$(gh api graphql --paginate -F owner="${OWNER}" -F name="${REPOSITOR
       }
     }' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | "open"')"
 [[ -z "${unresolved}" ]] || leave "it has unresolved review threads."
+
+if "${contributor}"; then
+  # Their checks are run by the workflows of the pull request, so they tell nothing if it changes
+  # them.  The API lists at most 3000 files.
+  jq --exit-status '.changed_files <= 3000' <<< "${pull_request}" > /dev/null \
+      || leave "it changes too many files to be checked."
+  github_files="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/files?per_page=100" \
+      --jq '.[] | .filename, (.previous_filename // empty) | select(startswith(".github/"))')"
+  [[ -z "${github_files}" ]] || leave "it changes .github, so it is left to be merged by hand."
+  # A squash merge takes the title, which classifies the change.
+  title="$(jq -r '.title' <<< "${pull_request}")"
+  if [[ -n "${CONTRIBUTOR_TITLE}" && ! "${title}" =~ ${CONTRIBUTOR_TITLE} ]]; then
+    leave "its title has no type of Conventional Commits."
+  fi
+fi
 
 # The token of a workflow may not merge a pull request which changes workflow files.
 merge_token="${GH_TOKEN}"

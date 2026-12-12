@@ -16,5 +16,6 @@ jobs:
       - run: bash tests/update-pull-requests.sh
       - run: bash -n merge/merge.sh review-fallback/review-fallback.sh
       - run: bash tests/review-fallback.sh
+      - run: bash tests/merge-contributors.sh
       - run: bash -n jitpack/jitpack.sh
       - run: bash tests/jitpack.sh

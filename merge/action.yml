@@ -66,6 +66,23 @@ inputs:
       moved on since the head which was merged
     required: false
     default: 'false'
+  contributors:
+    description: >-
+      Whether to merge the pull requests of forks too, when their author is a contributor or a
+      collaborator, only on the verdict of the reviewer (see the README)
+    required: false
+    default: 'false'
+  contributor-checks:
+    description: Names of the checks of GitHub Actions which those have to have, one per line
+    required: false
+    default: |
+      Codecov gate
+      SonarCloud gate
+      Review threads gate
+  contributor-title:
+    description: Extended regular expression which their title has to match (any title if empty)
+    required: false
+    default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?: .'
   dry-run:
     description: Tells what would be done, without commenting, merging or deleting
     required: false
@@ -103,5 +120,8 @@ runs:
         MERGE_METHOD: ${{ inputs.merge-method }}
         START_WORKFLOWS: ${{ inputs.start-workflows }}
         DELETE_BRANCH: ${{ inputs.delete-branch }}
+        CONTRIBUTORS: ${{ inputs.contributors }}
+        CONTRIBUTOR_CHECKS: ${{ inputs.contributor-checks }}
+        CONTRIBUTOR_TITLE: ${{ inputs.contributor-title }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: bash "${GITHUB_ACTION_PATH}/merge.sh"
