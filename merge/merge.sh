@@ -166,7 +166,17 @@ if [[ -n "${workflows}" ]]; then
 fi
 
 merge_option="--${MERGE_METHOD}"
-GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}"
+credit=()
+if "${contributor}" && [[ "${MERGE_METHOD}" == squash ]]; then
+  login="$(jq -r '.user.login' <<< "${pull_request}")"
+  name="$(gh api "users/${login}" --jq '.name // ""')"
+  message="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/commits?per_page=100" --jq '.[]' \
+      | jq -rs --arg name "${name}" --arg login "${login}" --argjson id "$(jq '.user.id' <<< "${pull_request}")" \
+          -f "$(dirname "${BASH_SOURCE[0]}")/squash-message.jq")"
+  credit=(--body "${message}")
+fi
+GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}" \
+    ${credit[@]+"${credit[@]}"}
 # A dry run merged nothing: the steps after it must not take the pull request for merged.
 if [[ "${DRY_RUN}" != true ]]; then
   {
