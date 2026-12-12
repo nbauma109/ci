@@ -39,8 +39,27 @@ said="$( {
   gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
       --jq '.[] | {login: .user.login, body: (.body // ""), at: .created_at, node: .node_id}'
   gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
-      --jq '.[] | {login: .user.login, body: (.body // ""), at: .submitted_at, node: .node_id}'
+      --jq '.[] | {login: .user.login, body: (.body // ""), at: .submitted_at, node: .node_id,
+          state: .state, commit: .commit_id}'
 } | jq -s 'sort_by(.at)')"
+
+# Once the head has been reviewed, no other reviewer is asked, even though an earlier usage limit
+# answer or refusal about the same head is still in the conversation.  A review of the head is a Codex
+# receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or a review
+# summary of Sourcery.
+if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
+    --arg coderabbit "${coderabbit}" \
+    'any(.[];
+        (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
+            and ((.body | capture("Reviewed commit:\\*\\* `(?<commit>[0-9a-f]{7,40})`") | .commit) as $commit
+                | $sha | startswith($commit)))
+        or (.commit == $sha
+            and (((.login == $sourcery or .login == $coderabbit) and .state == "APPROVED")
+                or (.login == $sourcery and (.body | startswith("Hey - "))))))' \
+    <<< "${said}" > /dev/null; then
+  echo "${sha} has been reviewed: no other reviewer is asked."
+  exit 0
+fi
 
 # When the owner asked for a review with this text, for this head: empty if never.
 requested_at() {
@@ -49,17 +68,34 @@ requested_at() {
           | last | .at // empty' <<< "${said}"
 }
 
-# The node of the first refusal of a reviewer after a time: empty if there is none.
+# Whether the workflow has already given this a thumbs up: it has been dealt with.
+acknowledged() {
+  local subject="$1" mine
+  mine="$(gh api graphql -F subject="${subject}" \
+      -f query='query($subject: ID!) { node(id: $subject) { ... on Reactable { reactionGroups { content viewerHasReacted } } } }' \
+      --jq '.data.node.reactionGroups[] | select(.content == "THUMBS_UP" and .viewerHasReacted) | .content')"
+  [[ -n "${mine}" ]]
+}
+
+# The node of the first refusal of a reviewer after a time which has not been dealt with: empty if
+# there is none.
 refusal_after() {
-  jq -r --arg login "$1" --arg pattern "$2" --arg after "$3" \
-      '[.[] | select(.login == $login and .at >= $after and (.body | test($pattern)))] | first | .node // empty' \
-      <<< "${said}"
+  local login="$1" pattern="$2" after="$3" node
+  while read -r node; do
+    [[ -n "${node}" ]] || continue
+    if ! acknowledged "${node}"; then
+      echo "${node}"
+      return
+    fi
+  done <<< "$(jq -r --arg login "${login}" --arg pattern "${pattern}" --arg after "${after}" \
+      '.[] | select(.login == $login and .at >= $after and (.body | test($pattern))) | .node' <<< "${said}")"
 }
 
 # Gives a refusal a thumbs up.  A refusal made by a check alone has nothing to react to.
 acknowledge() {
-  [[ -n "$1" ]] || return 0
-  act gh api graphql --silent -F subject="$1" \
+  local subject="$1"
+  [[ -n "${subject}" ]] || return 0
+  act gh api graphql --silent -F subject="${subject}" \
       -f query='mutation($subject: ID!) { addReaction(input: {subjectId: $subject, content: THUMBS_UP}) { clientMutationId } }' \
       || echo "::warning::Could not acknowledge the refusal."
 }
@@ -79,15 +115,16 @@ check_refused() {
 # Acknowledges a refusal, then asks the next reviewer, once for each head.
 hand_over() {
   local refusal="$1" command="$2"
-  acknowledge "${refusal}"
   if [[ -n "$(requested_at "${command}")" ]]; then
     echo "${command} was already requested for ${sha}."
-    return
-  fi
-  GH_TOKEN="${REQUEST_TOKEN}" act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-      -f body="${command}
+  else
+    GH_TOKEN="${REQUEST_TOKEN}" act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+        -f body="${command}
 
 <!-- review-fallback ${sha} -->"
+  fi
+  # The thumbs up says that the refusal has been dealt with, so it comes after the request.
+  acknowledge "${refusal}"
 }
 
 codex_asked="$(requested_at '@codex review')"

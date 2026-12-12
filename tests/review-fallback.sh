@@ -16,6 +16,7 @@ filter='' previous=''
 for arg in "$@"; do [[ "$previous" != --jq ]] || filter="$arg"; previous="$arg"; done
 emit() { if [[ -n "$filter" ]]; then jq -rc "$filter" "$1"; else cat "$1"; fi; }
 case "$*" in
+  *viewerHasReacted*) for arg in "$@"; do case "$arg" in subject=*) ! grep -qxF "${arg#subject=}" "$DATA/acked" 2>/dev/null || echo THUMBS_UP ;; esac; done ;;
   *addReaction*|*'comments --silent'*|'pr merge'*) : ;;
   *'graphql'*) : ;;
   *'/issues/1/comments?'*) emit "$DATA/comments" ;;
@@ -52,24 +53,25 @@ fail() { echo "FAILED: $1" >&2; cat "$LOG" >&2; exit 1; }
 asked() { grep -qF -- "body=$1" "$LOG"; }
 limit='You have reached your Codex usage limits for code reviews.'
 codex='chatgpt-codex-connector[bot]'
+ask_sourcery='@sourcery-ai review'
 fallback() { bash "$root/review-fallback/review-fallback.sh" > /dev/null; }
 
 given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
 fallback
-asked '@sourcery-ai review' || fail 'Codex limit asks Sourcery'
+asked "${ask_sourcery}" || fail 'Codex limit asks Sourcery'
 grep -q 'THUMBS_UP' "$LOG" || fail 'the limit gets a thumbs up'
 ! asked '@coderabbitai review' || fail 'CodeRabbit is not asked yet'
 
 echo '{"check_runs":[]}' > "$tmp/checks"
 given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
 fallback
-asked '@sourcery-ai review' || fail 'Codex limit asks Sourcery'
+asked "${ask_sourcery}" || fail 'Codex limit asks Sourcery'
 
 check() { # name title summary
   jq -nc --arg n "$1" --arg t "$2" --arg s "$3" '{check_runs:[{name:$n,status:"completed",
       completed_at:"2026-01-01T00:04:00Z",id:7,output:{title:$t,summary:$s}}]}' > "$tmp/checks"
 }
-asked_sourcery="$(comment owner "@sourcery-ai review $SHA" 3)"
+asked_sourcery="$(comment owner "${ask_sourcery} $SHA" 3)"
 check 'Sourcery review' 'Skipped' 'Sourcery has reached its review limit for now, so it did not review.<!-- x -->'
 given "$asked_sourcery" ''
 fallback
@@ -86,15 +88,41 @@ fallback
 asked 'No reviewer could review' || fail 'the last limit is said'
 echo '{"check_runs":[]}' > "$tmp/checks"
 
-given "$(comment "$codex" "$limit" 1; comment owner "@codex review this commit $SHA" 2)" ''
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
+echo 'node-2026-01-01T00:02:00Z' > "$tmp/acked"
 fallback
-! asked '@sourcery-ai review' || fail 'a limit older than the request is ignored'
+! asked "${ask_sourcery}" || fail 'an acknowledged limit is ignored'
+! grep -q 'addReaction' "$LOG" || fail 'it is not acknowledged again'
+: > "$tmp/acked"
+
+# The bug of jd-core 619 and 620: a limit answered one day, a clean verdict of the same head later.
+receipt="<!-- codex-review-receipt:v1 -->
+Codex Review: Didn't find any major issues.
+**Reviewed commit:** \`${SHA:0:10}\`"
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
+         comment owner '@codex review' 3; comment "$codex" "$receipt" 4)" ''
+fallback
+! asked "${ask_sourcery}" || fail 'a head reviewed since the limit asks nobody'
 
 given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
-         comment owner "@sourcery-ai review $SHA" 3
+         comment "$codex" "${receipt/${SHA:0:10}/ffffffffff}" 3)" ''
+fallback
+asked "${ask_sourcery}" || fail 'a receipt of another commit does not count'
+
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" \
+      "$(review 'coderabbitai[bot]' APPROVED "$SHA")"
+fallback
+! asked "${ask_sourcery}" || fail 'an approved head asks nobody'
+
+given "$(comment "$codex" "$limit" 1; comment owner "@codex review this commit $SHA" 2)" ''
+fallback
+! asked "${ask_sourcery}" || fail 'a limit older than the request is ignored'
+
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
+         comment owner "${ask_sourcery} $SHA" 3
          comment 'sourcery-ai[bot]' 'Sorry @owner, you have reached your weekly rate limit' 4)" ''
 fallback
-! asked '@sourcery-ai review' || fail 'Sourcery is asked once for a head'
+! asked "${ask_sourcery}" || fail 'Sourcery is asked once for a head'
 asked '@coderabbitai review' || fail 'Sourcery limit asks CodeRabbit'
 
 export DEFAULT_BRANCH=main REVIEWER="$codex" RECEIPT_MARKER=receipt CLEAN_TEXT=clean \

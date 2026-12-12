@@ -9,6 +9,10 @@ or status), one comment says that no reviewer is left.  The workflow has to star
 event as well, as a check posts no comment.  Each
 reviewer is asked once for each head.  The `merge` action merges on the approval of any of them.
 
+A head which has been reviewed (a Codex receipt naming it, an approval, or a Sourcery review
+summary) is handed to nobody, whatever refusals of it remain in the conversation.  A refusal which
+already has the thumbs up of the workflow has been dealt with, and is ignored too.
+
 It reads the whole pull request rather than the event which started it, so starting it twice does
 nothing more.  It runs before `merge` in the workflow which the comments of the reviewers start.
 
