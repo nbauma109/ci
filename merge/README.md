@@ -22,6 +22,21 @@ action may be started again, and tells why in a notice):
 The head is merged with `--match-head-commit`, so a push made after the checks are read is not
 merged by accident.  No code of the pull request is checked out or run.
 
+## Pull requests of contributors
+
+With `contributors: true`, a pull request from a fork into the default branch is merged too, if
+GitHub says that its author is a `CONTRIBUTOR`, `COLLABORATOR` or `MEMBER` (a first pull request is
+left to be merged by hand).  All the conditions above hold, but for the repository and the author,
+and these:
+
+- Only the receipt of the reviewer counts, not the approvals of the `approvers`.
+- Each check of `contributor-checks` has succeeded, in place of `required-check`, which is skipped
+  on a fork.
+- It changes nothing under `.github`: its own workflows run its checks.
+- Its title matches `contributor-title`, as a squash merge takes it.
+
+Their branch is never deleted.
+
 ## After the merge
 
 - With `delete-branch: true`, the branch is deleted, unless pull requests are based on it or it
@@ -103,6 +118,9 @@ request cannot change what merges it.
 | `merge-method` | `squash` | `squash`, `merge` or `rebase` |
 | `start-workflows` | none | Workflows to start after a merge made with `token` |
 | `delete-branch` | `false` | Whether to delete the merged branch |
+| `contributors` | `false` | Whether to merge the pull requests of contributors' forks |
+| `contributor-checks` | the three gates | Checks which those have to have, one per line |
+| `contributor-title` | Conventional Commits | Pattern of their title; any if empty |
 | `dry-run` | `false` | Tells what would be done, without doing it |
 
 Outputs: `merged`, `branch` and `sha`, set only when the pull request was merged (never in a dry run).

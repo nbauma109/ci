@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Exercise the merge of the pull requests of contributors with a mock GitHub CLI.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/merge-contributors-tests.XXXXXX")"
+trap 'rm -rf -- "${tmp}"' EXIT
+export GH_TOKEN=mock WORKFLOWS_TOKEN='' OWNER=owner REPOSITORY=owner/repo DEFAULT_BRANCH=main PULL_REQUEST=1
+export REVIEWER=codex RECEIPT_MARKER=receipt CLEAN_TEXT=clean APPROVERS=approver IGNORE_CHECK=relay
+export REQUIRED_CHECK='Request Codex review' HOLD_LABEL=hold MERGE_METHOD=squash START_WORKFLOWS=''
+export DELETE_BRANCH=true DRY_RUN=false ATTEMPTS=1 CONTRIBUTORS=true
+export CONTRIBUTOR_CHECKS=$'First gate\nSecond gate\n'
+export CONTRIBUTOR_TITLE='^(feat|fix)(\([^)]*\))?!?: .'
+export LOG="$tmp/log" DATA="$tmp" GITHUB_OUTPUT="$tmp/output"
+sha=0123456789012345678901234567890123456789
+mkdir "$tmp/bin"
+cat > "$tmp/bin/gh" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+echo "$*" | tr '\n' ' ' >> "$LOG"; echo >> "$LOG"
+filter='' previous=''
+for arg in "$@"; do [[ "$previous" != --jq ]] || filter="$arg"; previous="$arg"; done
+emit() { if [[ -n "$filter" ]]; then jq -rc "$filter" "$1"; else cat "$1"; fi; }
+case "$*" in
+  *reactions*|*addReaction*|'pr merge'*|*'--method DELETE'*) : ;;
+  *graphql*) : ;;
+  *'/issues/1/comments?'*) emit "$DATA/comments" ;;
+  *'/pulls/1/reviews?'*) emit "$DATA/reviews" ;;
+  *'/check-runs?'*) emit "$DATA/checks" ;;
+  *'/status?'*) : ;;
+  *'/pulls/1/files?'*) emit "$DATA/files" ;;
+  *'repos/owner/repo/pulls/1') emit "$DATA/pull" ;;
+  *) echo "Unexpected invocation: $*" >&2; exit 1 ;;
+esac
+MOCK
+chmod +x "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH"
+
+# A pull request which is merged, then changed by the given jq program in each case.
+reset() {
+  jq -n --arg sha "$sha" '{state:"open",draft:false,user:{login:"friend"},labels:[],title:"fix: a thing",
+      author_association:"CONTRIBUTOR",changed_files:1,base:{ref:"main"},
+      head:{sha:$sha,ref:"feature",repo:{full_name:"friend/repo"}}}' > "$tmp/pull"
+  jq -n --arg sha "$sha" '[{id:1,user:{login:"codex"},body:"receipt clean **Reviewed commit:** `\($sha[0:10])`"}]' \
+      > "$tmp/comments"
+  echo '[]' > "$tmp/reviews"
+  echo '[{"filename":"src/A.java"}]' > "$tmp/files"
+  jq -n 'def run(name; result): {name: name, status: "completed", conclusion: result, app: {slug: "github-actions"}};
+      {check_runs: [run("First gate"; "success"), run("Second gate"; "success"),
+          run("Request Codex review"; "skipped")]}' > "$tmp/checks"
+  : > "$LOG"
+}
+change() { jq "$2" "$tmp/$1" > "$tmp/changed" && mv "$tmp/changed" "$tmp/$1"; }
+fail() { echo "FAILED: $1" >&2; cat "$LOG" >&2; exit 1; }
+merge() { bash "$root/merge/merge.sh" > "$tmp/out"; }
+merged() { grep -q '^pr merge' "$LOG"; }
+left() { # what, file, change
+  reset
+  change "$2" "$3"
+  merge
+  ! merged || fail "$1"
+}
+
+reset; merge
+merged || fail 'a ready pull request of a contributor is merged'
+! grep -q -- '--method DELETE' "$LOG" || fail 'the branch of a fork is not deleted'
+
+reset; CONTRIBUTORS=false merge
+! merged || fail 'contributors are not merged unless asked'
+
+left 'a first contribution is left' pull '.author_association = "FIRST_TIME_CONTRIBUTOR"'
+left 'a branch of this repository by another account is left' pull '.head.repo.full_name = "owner/repo"'
+left 'another base is left' pull '.base.ref = "other"'
+left 'a held pull request is left' pull '.labels = [{name:"hold"}]'
+left 'a title without a type is left' pull '.title = "A thing"'
+left 'too many files are left' pull '.changed_files = 3001'
+left 'a change of .github is left' files '. += [{filename:".github/workflows/x.yml"}]'
+left 'a rename out of .github is left' files '. += [{filename:"x",previous_filename:".github/x"}]'
+left 'a missing gate is left' checks '.check_runs |= map(select(.name != "Second gate"))'
+left 'a skipped gate is left' checks '.check_runs[0].conclusion = "skipped"'
+left 'a gate of another app is left' checks '.check_runs[0].app.slug = "other"'
+left 'a failed check is left' checks '.check_runs += [{name:"build",status:"completed",conclusion:"failure",app:{slug:"github-actions"}}]'
+left 'no verdict is left' comments '[]'
+
+reset
+echo '[]' > "$tmp/comments"
+jq -n --arg sha "$sha" '[{user:{login:"approver"},state:"APPROVED",commit_id:$sha,body:"",node_id:"n"}]' > "$tmp/reviews"
+merge
+! merged || fail 'the approval of another reviewer does not merge a contributor'
+
+echo 'All the tests of the merge of contributors passed.'
