@@ -39,8 +39,26 @@ said="$( {
   gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
       --jq '.[] | {login: .user.login, body: (.body // ""), at: .created_at, node: .node_id}'
   gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
-      --jq '.[] | {login: .user.login, body: (.body // ""), at: .submitted_at, node: .node_id}'
+      --jq '.[] | {login: .user.login, body: (.body // ""), at: .submitted_at, node: .node_id,
+          state: .state, commit: .commit_id}'
 } | jq -s 'sort_by(.at)')"
+
+# A head which a reviewer has reviewed needs no other one: an older refusal of this same head, left
+# in the conversation, must not ask again.  Codex names the commit in its receipt, whatever its
+# verdict; the others say it by approving, or Sourcery by a review summary.
+if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
+    --arg coderabbit "${coderabbit}" \
+    'any(.[];
+        (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
+            and ((.body | capture("Reviewed commit:\\*\\* `(?<commit>[0-9a-f]{7,40})`") | .commit) as $commit
+                | $sha | startswith($commit)))
+        or (.commit == $sha
+            and (((.login == $sourcery or .login == $coderabbit) and .state == "APPROVED")
+                or (.login == $sourcery and (.body | startswith("Hey - "))))))' \
+    <<< "${said}" > /dev/null; then
+  echo "${sha} has been reviewed: no other reviewer is asked."
+  exit 0
+fi
 
 # When the owner asked for a review with this text, for this head: empty if never.
 requested_at() {

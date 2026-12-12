@@ -86,6 +86,25 @@ fallback
 asked 'No reviewer could review' || fail 'the last limit is said'
 echo '{"check_runs":[]}' > "$tmp/checks"
 
+# The bug of jd-core 619 and 620: a limit answered one day, a clean verdict of the same head later.
+receipt="<!-- codex-review-receipt:v1 -->
+Codex Review: Didn't find any major issues.
+**Reviewed commit:** \`${SHA:0:10}\`"
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
+         comment owner '@codex review' 3; comment "$codex" "$receipt" 4)" ''
+fallback
+! asked '@sourcery-ai review' || fail 'a head reviewed since the limit asks nobody'
+
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
+         comment "$codex" "${receipt/${SHA:0:10}/ffffffffff}" 3)" ''
+fallback
+asked '@sourcery-ai review' || fail 'a receipt of another commit does not count'
+
+given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" \
+      "$(review 'coderabbitai[bot]' APPROVED "$SHA")"
+fallback
+! asked '@sourcery-ai review' || fail 'an approved head asks nobody'
+
 given "$(comment "$codex" "$limit" 1; comment owner "@codex review this commit $SHA" 2)" ''
 fallback
 ! asked '@sourcery-ai review' || fail 'a limit older than the request is ignored'
