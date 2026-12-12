@@ -21,13 +21,16 @@ filter='' previous=''
 for arg in "$@"; do [[ "$previous" != --jq ]] || filter="$arg"; previous="$arg"; done
 emit() { if [[ -n "$filter" ]]; then jq -rc "$filter" "$1"; else cat "$1"; fi; }
 case "$*" in
-  *reactions*|*addReaction*|'pr merge'*|*'--method DELETE'*) : ;;
+  'pr merge'*) while [[ $# -gt 1 && "$1" != --body ]]; do shift; done; printf '%s\n' "${2-}" > "$DATA/body" ;;
+  *reactions*|*addReaction*|*'--method DELETE'*) : ;;
   *graphql*) : ;;
   *'/issues/1/comments?'*) emit "$DATA/comments" ;;
   *'/pulls/1/reviews?'*) emit "$DATA/reviews" ;;
   *'/check-runs?'*) emit "$DATA/checks" ;;
   *'/status?'*) : ;;
   *'/pulls/1/files?'*) emit "$DATA/files" ;;
+  *'/pulls/1/commits?'*) emit "$DATA/commits" ;;
+  *'users/friend'*) echo 'A <Friend>' ;;
   *'repos/owner/repo/pulls/1') emit "$DATA/pull" ;;
   *) echo "Unexpected invocation: $*" >&2; exit 1 ;;
 esac
@@ -37,7 +40,7 @@ export PATH="$tmp/bin:$PATH"
 
 # A pull request which is merged, then changed by the given jq program in each case.
 reset() {
-  jq -n --arg sha "$sha" '{state:"open",draft:false,user:{login:"friend"},labels:[],title:"fix: a thing",
+  jq -n --arg sha "$sha" '{state:"open",draft:false,user:{login:"friend",id:42},labels:[],title:"fix: a thing",
       author_association:"CONTRIBUTOR",changed_files:1,base:{ref:"main"},
       head:{sha:$sha,ref:"feature",repo:{full_name:"friend/repo"}}}' > "$tmp/pull"
   jq -n --arg sha "$sha" '[{id:1,user:{login:"codex"},body:"receipt clean **Reviewed commit:** `\($sha[0:10])`"}]' \
@@ -47,6 +50,9 @@ reset() {
   jq -n 'def run(name; result): {name: name, status: "completed", conclusion: result, app: {slug: "github-actions"}};
       {check_runs: [run("First gate"; "success"), run("Second gate"; "success"),
           run("Request Codex review"; "skipped")]}' > "$tmp/checks"
+  jq -n '[{parents: [1], commit: {message: "fix: one\n\nWhy one.\n\nCo-Authored-By: Helper <h@example.org>"}},
+      {parents: [1, 2], commit: {message: "Merge main"}},
+      {parents: [1], commit: {message: "test: two\n\nco-authored-by: helper <h@example.org>"}}]' > "$tmp/commits"
   : > "$LOG"
 }
 change() {
@@ -72,6 +78,19 @@ left() {
 reset; merge
 merged || fail 'a ready pull request of a contributor is merged'
 ! grep -q -- '--method DELETE' "$LOG" || fail 'the branch of a fork is not deleted'
+expected='* fix: one
+
+Why one.
+
+* test: two
+
+Contributed by A  Friend (friend).
+
+---------
+
+Co-authored-by: A  Friend <42+friend@users.noreply.github.com>
+Co-Authored-By: Helper <h@example.org>'
+[[ "$(cat "$tmp/body")" == "$expected" ]] || fail "the author is credited: $(cat "$tmp/body")"
 
 reset; CONTRIBUTORS=false merge
 ! merged || fail 'contributors are not merged unless asked'

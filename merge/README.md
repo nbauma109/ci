@@ -37,6 +37,10 @@ and these:
 
 Their branch is never deleted.
 
+Their squash commit credits them: its body holds the messages of the commits, as GitHub writes them,
+then `Contributed by <name> (<login>).` and a `Co-authored-by` line with their GitHub address, before
+those of the commits.
+
 ## After the merge
 
 - With `delete-branch: true`, the branch is deleted, unless pull requests are based on it or it
