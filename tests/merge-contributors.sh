@@ -49,15 +49,24 @@ reset() {
           run("Request Codex review"; "skipped")]}' > "$tmp/checks"
   : > "$LOG"
 }
-change() { jq "$2" "$tmp/$1" > "$tmp/changed" && mv "$tmp/changed" "$tmp/$1"; }
-fail() { echo "FAILED: $1" >&2; cat "$LOG" >&2; exit 1; }
+change() {
+  local file="$1" program="$2"
+  jq "$program" "$tmp/$file" > "$tmp/changed" && mv "$tmp/changed" "$tmp/$file"
+}
+fail() {
+  local message="$1"
+  echo "FAILED: $message" >&2
+  cat "$LOG" >&2
+  exit 1
+}
 merge() { bash "$root/merge/merge.sh" > "$tmp/out"; }
 merged() { grep -q '^pr merge' "$LOG"; }
-left() { # what, file, change
+left() {
+  local what="$1" file="$2" program="$3"
   reset
-  change "$2" "$3"
+  change "$file" "$program"
   merge
-  ! merged || fail "$1"
+  ! merged || fail "$what"
 }
 
 reset; merge
