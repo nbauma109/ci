@@ -186,6 +186,11 @@ if [[ "${DRY_RUN}" != true ]]; then
   } >> "${GITHUB_OUTPUT}"
 fi
 
+# The pull request is merged whether or not the comment can be posted.
+act gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+    -f body="PR merged! Thanks! 🎉" \
+    || echo "::warning::Could not comment on the merged pull request ${PULL_REQUEST}."
+
 # A merge made with the token of a workflow starts no workflow.
 if [[ "${with_workflows_token}" == false && -n "${START_WORKFLOWS}" ]]; then
   for workflow in ${START_WORKFLOWS}; do

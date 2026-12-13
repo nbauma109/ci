@@ -22,6 +22,7 @@ for arg in "$@"; do [[ "$previous" != --jq ]] || filter="$arg"; previous="$arg";
 emit() { if [[ -n "$filter" ]]; then jq -rc "$filter" "$1"; else cat "$1"; fi; }
 case "$*" in
   'pr merge'*) while [[ $# -gt 1 && "$1" != --body ]]; do shift; done; printf '%s\n' "${2-}" > "$DATA/body" ;;
+  *'--method POST repos/owner/repo/issues/1/comments '*) [[ -z "${COMMENT_FAILS-}" ]] ;;
   *reactions*|*addReaction*|*'--method DELETE'*) : ;;
   *graphql*) : ;;
   *'/issues/1/comments?'*) emit "$DATA/comments" ;;
@@ -77,6 +78,8 @@ left() {
 
 reset; merge
 merged || fail 'a ready pull request of a contributor is merged'
+thanked() { grep -q 'issues/1/comments .*body=PR merged! Thanks! 🎉' "$LOG"; }
+thanked || fail 'a merged pull request is thanked'
 ! grep -q -- '--method DELETE' "$LOG" || fail 'the branch of a fork is not deleted'
 expected='* fix: one
 
@@ -94,6 +97,13 @@ Co-Authored-By: Helper <h@example.org>'
 
 reset; CONTRIBUTORS=false merge
 ! merged || fail 'contributors are not merged unless asked'
+! thanked || fail 'a pull request which is left is not thanked'
+
+reset; DRY_RUN=true merge
+! thanked || fail 'a dry run posts no comment'
+
+reset; COMMENT_FAILS=1 merge || fail 'a comment which cannot be posted does not fail the merge'
+grep -q '::warning::Could not comment' "$tmp/out" || fail 'a comment which cannot be posted is told'
 
 left 'a first contribution is left' pull '.author_association = "FIRST_TIME_CONTRIBUTOR"'
 left 'a branch of this repository by another account is left' pull '.head.repo.full_name = "owner/repo"'
