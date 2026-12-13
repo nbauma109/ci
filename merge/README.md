@@ -43,6 +43,8 @@ those of the commits.
 
 ## After the merge
 
+- The pull request gets the comment "PR merged! Thanks! 🎉".  A failure to post it is only a
+  warning.
 - With `delete-branch: true`, the branch is deleted, unless pull requests are based on it or it
   has moved on since the head which was merged.
 - A merge made with the token of a workflow starts no workflow: the files in `start-workflows` are
