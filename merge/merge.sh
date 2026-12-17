@@ -4,7 +4,7 @@
 #
 # The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
 # REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, APPROVERS, IGNORE_CHECK, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
-# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE and DRY_RUN.  No code of the pull request is checked out or run.
+# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, MERGE_DELAY and DRY_RUN (and ANNOUNCED_HEAD, which the script sets for its second run).  No code of the pull request is checked out or run.
 set -euo pipefail
 
 # Says why the pull request is not merged, and ends there: it may be merged on a later call.
@@ -23,6 +23,12 @@ act() {
 }
 
 [[ "${PULL_REQUEST}" =~ ^[0-9]+$ ]] || leave "its number is not a number."
+merge_delay="${MERGE_DELAY:-0}"
+if [[ ! "${merge_delay}" =~ ^[0-9]+$ ]] || (( 10#${merge_delay} > 1800 )); then
+  echo "::error::'${merge_delay}' is not a delay in seconds (0 to 1800)."
+  exit 1
+fi
+merge_delay=$(( 10#${merge_delay} ))
 case "${MERGE_METHOD}" in
   squash | merge | rebase) ;;
   *) echo "::error::'${MERGE_METHOD}' is not a way to merge."; exit 1 ;;
@@ -51,6 +57,9 @@ if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
 branch="$(jq -r '.head.ref' <<< "${pull_request}")"
+# After the delay, only the head which was announced is merged: a new one waits for its own delay.
+[[ -z "${ANNOUNCED_HEAD:-}" || "${ANNOUNCED_HEAD}" == "${sha}" ]] \
+    || leave "its head changed from ${ANNOUNCED_HEAD} to ${sha} during the delay."
 
 # The verdict has to be about the head which is merged, and is acknowledged where it is.
 verdicts="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
@@ -174,6 +183,20 @@ if "${contributor}" && [[ "${MERGE_METHOD}" == squash ]]; then
       | jq -rs --arg name "${name}" --arg login "${login}" --argjson id "$(jq '.user.id' <<< "${pull_request}")" \
           -f "$(dirname "${BASH_SOURCE[0]}")/squash-message.jq")"
   credit=(--body "${message}")
+fi
+# With a delay, say so, wait, and start again from the top, so that every condition (open, same head
+# and its verdict, checks, hold label, review threads) is read again just before the merge.  The
+# second run has no delay.
+if (( merge_delay > 0 )); then
+  act gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+      -f body="Ready to merge: this pull request merges in ${merge_delay} seconds, unless its head changes, a check fails, a review thread is open or it gets the \`${HOLD_LABEL}\` label." \
+      || echo "::warning::Could not announce the merge of pull request ${PULL_REQUEST}."
+  if [[ "${DRY_RUN}" == true ]]; then
+    echo "Would sleep ${merge_delay} seconds, then run this script again with MERGE_DELAY=0 to check everything once more."
+  else
+    sleep "${merge_delay}"
+    exec env MERGE_DELAY=0 ANNOUNCED_HEAD="${sha}" bash "${BASH_SOURCE[0]}"
+  fi
 fi
 GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}" \
     ${credit[@]+"${credit[@]}"}
