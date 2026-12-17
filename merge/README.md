@@ -26,7 +26,8 @@ merged by accident.  No code of the pull request is checked out or run.
 
 With `delay: N`, once the pull request is ready the action comments that it merges in N seconds
 unless its head changes, a check fails, a review thread is open or it gets the `hold` label, waits,
-then runs its script again from the start, so every condition is read again before the merge (the
+then runs its script again from the start, so every condition is read again before the merge, and a head
+which changed during the wait is left for its own delay (the
 head is still merged with `--match-head-commit`).  The default `0` merges at once.
 
 Why: the monitor of a session (Auto-fix of the desktop app) only sees open pull requests, and polls.
