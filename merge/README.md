@@ -22,6 +22,20 @@ action may be started again, and tells why in a notice):
 The head is merged with `--match-head-commit`, so a push made after the checks are read is not
 merged by accident.  No code of the pull request is checked out or run.
 
+## Delay before the merge
+
+With `delay: N`, once the pull request is ready the action comments that it merges in N seconds
+unless its head changes, a check fails, a review thread is open or it gets the `hold` label, waits,
+then runs its script again from the start, so every condition is read again before the merge (the
+head is still merged with `--match-head-commit`).  The default `0` merges at once.
+
+Why: the monitor of a session (Auto-fix of the desktop app) only sees open pull requests, and polls.
+Merging seconds after the verdict of the reviewer means the session never sees the verdict nor the
+merge.  Give `delay` more than the polling interval, and a `timeout-minutes` of the job which holds
+the delay, plus the wait for the check of the reviewers (up to 180 s).  Later triggers for the same
+pull request queue behind the running one when the concurrency group does not cancel it.  The comment
+"PR merged! Thanks! 🎉" is unchanged.
+
 ## Pull requests of contributors
 
 With `contributors: true`, a pull request from a fork into the default branch is merged too, if
@@ -127,6 +141,7 @@ request cannot change what merges it.
 | `contributors` | `false` | Whether to merge the pull requests of contributors' forks |
 | `contributor-checks` | the three gates | Checks which those have to have, one per line |
 | `contributor-title` | Conventional Commits | Pattern of their title; any if empty |
+| `delay` | `0` | Seconds (at most 1800) to wait before merging, after announcing it; see below |
 | `dry-run` | `false` | Tells what would be done, without doing it |
 
 Outputs: `merged`, `branch` and `sha`, set only when the pull request was merged (never in a dry run).
