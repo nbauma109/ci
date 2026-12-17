@@ -24,18 +24,18 @@ merged by accident.  No code of the pull request is checked out or run.
 
 ## Delay before the merge
 
-With `delay: N`, once the pull request is ready the action comments that it merges in N seconds
-unless its head changes, a check fails, a review thread is open or it gets the `hold` label, waits,
-then runs its script again from the start, so every condition is read again before the merge, and a head
-which changed during the wait is left for its own delay (the
-head is still merged with `--match-head-commit`).  The default `0` merges at once.
+With `delay: N`, once the pull request is ready the action posts the comment "PR merged! Thanks! 🎉"
+and keeps the pull request open for N seconds, then runs its script again from the start, so every
+condition is read again before the merge, and a head which changed during the wait is left for its
+own delay (the head is still merged with `--match-head-commit`).  The default `0` merges at once,
+then comments.
 
-Why: the monitor of a session (Auto-fix of the desktop app) only sees open pull requests, and polls.
-Merging seconds after the verdict of the reviewer means the session never sees the verdict nor the
-merge.  Give `delay` more than the polling interval, and a `timeout-minutes` of the job which holds
-the delay, plus the wait for the check of the reviewers (up to 180 s).  Later triggers for the same
-pull request queue behind the running one when the concurrency group does not cancel it.  The comment
-"PR merged! Thanks! 🎉" is unchanged.
+Why: the monitor of a session (Auto-fix of the desktop app) only sees open pull requests, and turns
+off at the merge.  Merging seconds after the verdict of the reviewer means the session never sees the
+verdict nor the comment.  If a condition fails during the wait, the comment has been posted though
+nothing is merged.  Give the job a `timeout-minutes` above the delay plus the wait for the check of
+the reviewers (up to 180 s, twice).  Later triggers for the same pull request queue behind the running
+one when the concurrency group does not cancel it.
 
 ## Pull requests of contributors
 
