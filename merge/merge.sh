@@ -4,7 +4,7 @@
 #
 # The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
 # REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, APPROVERS, IGNORE_CHECK, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
-# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, MERGE_DELAY and DRY_RUN.  No code of the pull request is checked out or run.
+# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, MERGE_DELAY and DRY_RUN (and ANNOUNCED_HEAD, which the script sets for its second run).  No code of the pull request is checked out or run.
 set -euo pipefail
 
 # Says why the pull request is not merged, and ends there: it may be merged on a later call.
@@ -57,6 +57,9 @@ if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
 branch="$(jq -r '.head.ref' <<< "${pull_request}")"
+# After the delay, only the head which was announced is merged: a new one waits for its own delay.
+[[ -z "${ANNOUNCED_HEAD:-}" || "${ANNOUNCED_HEAD}" == "${sha}" ]] \
+    || leave "its head changed from ${ANNOUNCED_HEAD} to ${sha} during the delay."
 
 # The verdict has to be about the head which is merged, and is acknowledged where it is.
 verdicts="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
@@ -192,7 +195,7 @@ if (( merge_delay > 0 )); then
     echo "Would sleep ${merge_delay} seconds, then run this script again with MERGE_DELAY=0 to check everything once more."
   else
     sleep "${merge_delay}"
-    exec env MERGE_DELAY=0 bash "${BASH_SOURCE[0]}"
+    exec env MERGE_DELAY=0 ANNOUNCED_HEAD="${sha}" bash "${BASH_SOURCE[0]}"
   fi
 fi
 GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}" \
