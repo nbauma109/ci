@@ -85,9 +85,9 @@ inputs:
     default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?: .'
   delay:
     description: >-
-      Seconds to wait before merging, once the pull request is ready, after a comment saying so; every
-      condition is read again afterwards (at most 1800).  For repositories whose sessions only see
-      open pull requests.
+      Seconds (at most 1800) to keep the pull request open after the comment "PR merged! Thanks!"
+      and before merging it, so that the monitor of a session, which only sees open pull requests,
+      gets it; every condition is read again afterwards.
     required: false
     default: '0'
   dry-run:
