@@ -83,18 +83,12 @@ inputs:
     description: Extended regular expression which their title has to match (any title if empty)
     required: false
     default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?: .'
-  ready-only:
+  auto-merge:
     description: >-
-      Post "PR ready to be merged! Thanks! 🎉" once the pull request is eligible, then leave it
-      open without merging it. For session monitors which only see open pull requests.
+      If true, merge an eligible pull request. If false, post "PR ready to be merged! Thanks! 🎉"
+      and leave it open for the session monitor.
     required: false
     default: 'false'
-  delay:
-    description: >-
-      Deprecated compatibility input. A positive value (at most 1800) enables ready-only instead
-      of delaying and then merging. Use ready-only: true in new workflows.
-    required: false
-    default: '0'
   dry-run:
     description: Tells what would be done, without commenting, merging or deleting
     required: false
@@ -135,7 +129,6 @@ runs:
         CONTRIBUTORS: ${{ inputs.contributors }}
         CONTRIBUTOR_CHECKS: ${{ inputs.contributor-checks }}
         CONTRIBUTOR_TITLE: ${{ inputs.contributor-title }}
-        READY_ONLY: ${{ inputs.ready-only }}
-        MERGE_DELAY: ${{ inputs.delay }}
+        AUTO_MERGE: ${{ inputs.auto-merge }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: bash "${GITHUB_ACTION_PATH}/merge.sh"
