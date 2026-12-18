@@ -1,7 +1,7 @@
 name: Merge a pull request
 description: >-
-  Merges a pull request once its reviewer has found its head free of major issues and every check
-  of the head has passed, then starts the workflows of the default branch and deletes the branch.
+  Merges an eligible pull request, or announces that it is ready while leaving it open for the
+  session monitor. Only actual merges start post-merge workflows and delete branches.
 inputs:
   pull-request:
     description: Number of the pull request to merge, if it is ready
@@ -83,11 +83,16 @@ inputs:
     description: Extended regular expression which their title has to match (any title if empty)
     required: false
     default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]*\))?!?: .'
+  ready-only:
+    description: >-
+      Post "PR ready to be merged! Thanks! 🎉" once the pull request is eligible, then leave it
+      open without merging it. For session monitors which only see open pull requests.
+    required: false
+    default: 'false'
   delay:
     description: >-
-      Seconds (at most 1800) to keep the pull request open after the comment "PR merged! Thanks!"
-      and before merging it, so that the monitor of a session, which only sees open pull requests,
-      gets it; every condition is read again afterwards.
+      Deprecated compatibility input. A positive value (at most 1800) enables ready-only instead
+      of delaying and then merging. Use ready-only: true in new workflows.
     required: false
     default: '0'
   dry-run:
@@ -130,6 +135,7 @@ runs:
         CONTRIBUTORS: ${{ inputs.contributors }}
         CONTRIBUTOR_CHECKS: ${{ inputs.contributor-checks }}
         CONTRIBUTOR_TITLE: ${{ inputs.contributor-title }}
+        READY_ONLY: ${{ inputs.ready-only }}
         MERGE_DELAY: ${{ inputs.delay }}
         DRY_RUN: ${{ inputs.dry-run }}
       run: bash "${GITHUB_ACTION_PATH}/merge.sh"
