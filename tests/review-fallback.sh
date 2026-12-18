@@ -128,7 +128,7 @@ asked '@coderabbitai review' || fail 'Sourcery limit asks CodeRabbit'
 export DEFAULT_BRANCH=main REVIEWER="$codex" RECEIPT_MARKER=receipt CLEAN_TEXT=clean \
     APPROVERS='sourcery-ai[bot] coderabbitai[bot]' IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
     HOLD_LABEL=hold MERGE_METHOD=squash START_WORKFLOWS='' DELETE_BRANCH=false WORKFLOWS_TOKEN='' \
-    GITHUB_OUTPUT="$tmp/output" ATTEMPTS=2 DELAY=0
+    GITHUB_OUTPUT="$tmp/output" ATTEMPTS=2 DELAY=0 AUTO_MERGE=true
 echo '{"check_runs":[{"name":"flow","status":"completed","conclusion":"success","app":{"slug":"actions"}},
   {"name":"Relay the review","status":"in_progress","conclusion":null,"app":{"slug":"actions"}}]}' > "$tmp/checks"
 merged() { bash "$root/merge/merge.sh" > /dev/null; grep -q '^pr merge' "$LOG"; }
