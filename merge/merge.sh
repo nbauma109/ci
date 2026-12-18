@@ -4,7 +4,8 @@
 #
 # The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
 # REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, APPROVERS, IGNORE_CHECK, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
-# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, MERGE_DELAY and DRY_RUN (and ANNOUNCED_HEAD and COMMENTED, which the script sets for its second run).  No code of the pull request is checked out or run.
+# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, READY_ONLY, MERGE_DELAY and DRY_RUN.
+# No code of the pull request is checked out or run.
 set -euo pipefail
 
 # Says why the pull request is not merged, and ends there: it may be merged on a later call.
@@ -29,6 +30,16 @@ if [[ ! "${merge_delay}" =~ ^[0-9]+$ ]] || (( 10#${merge_delay} > 1800 )); then
   exit 1
 fi
 merge_delay=$(( 10#${merge_delay} ))
+ready_only="${READY_ONLY:-false}"
+case "${ready_only}" in
+  true | false) ;;
+  *) echo "::error::ready-only must be true or false."; exit 1 ;;
+esac
+# The positive delay in existing callers was used to keep the PR visible to Auto-fix.
+# Do not close those PRs automatically any more. New callers should use ready-only: true.
+if (( merge_delay > 0 )); then
+  ready_only=true
+fi
 case "${MERGE_METHOD}" in
   squash | merge | rebase) ;;
   *) echo "::error::'${MERGE_METHOD}' is not a way to merge."; exit 1 ;;
@@ -57,9 +68,6 @@ if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
 branch="$(jq -r '.head.ref' <<< "${pull_request}")"
-# After the delay, only the head which was announced is merged: a new one waits for its own delay.
-[[ -z "${ANNOUNCED_HEAD:-}" || "${ANNOUNCED_HEAD}" == "${sha}" ]] \
-    || leave "its head changed from ${ANNOUNCED_HEAD} to ${sha} during the delay."
 
 # The verdict has to be about the head which is merged, and is acknowledged where it is.
 verdicts="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
@@ -159,6 +167,27 @@ if "${contributor}"; then
   fi
 fi
 
+# In readiness-only mode, the session monitor still sees the open pull request. Never merge,
+# delete its branch, start post-merge workflows, or claim it was merged.
+if "${ready_only}"; then
+  # The head or hold label may have changed while waiting for the checks.
+  current_pr="$(gh api "repos/${REPOSITORY}/pulls/${PULL_REQUEST}")"
+  jq --exit-status --arg sha "${sha}" --arg label "${HOLD_LABEL}" --arg base "${DEFAULT_BRANCH}" \
+      '.state == "open" and (.draft | not) and .head.sha == $sha and .base.ref == $base
+          and ([.labels[].name] | index($label) | not)' <<< "${current_pr}" > /dev/null \
+      || leave "it changed while checking whether it was ready."
+  # Keep the visible text fixed, and mark the head so later triggers do not repeat it.
+  ready_comment=$'PR ready to be merged! Thanks! 🎉\n\n'"<!-- merge-ready:v1 ${sha} -->"
+  announced="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
+      --jq '.[] | select(.user.login == "github-actions[bot]" or .user.login == env.OWNER) | .body')"
+  if ! grep -Fxq -- "<!-- merge-ready:v1 ${sha} -->" <<< "${announced}"; then
+    act gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+        -f body="${ready_comment}"
+  fi
+  echo "::notice::Pull request ${PULL_REQUEST} is ready to merge at ${sha}; it is left open."
+  exit 0
+fi
+
 # The token of a workflow may not merge a pull request which changes workflow files.
 merge_token="${GH_TOKEN}"
 with_workflows_token=false
@@ -184,23 +213,7 @@ if "${contributor}" && [[ "${MERGE_METHOD}" == squash ]]; then
           -f "$(dirname "${BASH_SOURCE[0]}")/squash-message.jq")"
   credit=(--body "${message}")
 fi
-# With a delay, the comment of the merge is posted first, and the pull request stays open for the
-# delay, so that the monitor of a session (which sees only open pull requests) gets to see the verdict
-# and the comment.  Then the script starts again from the top, so that every condition (open, same
-# head and its verdict, checks, hold label, review threads) is read again just before the merge; the
-# second run has no delay and does not comment again.
 merged_comment="PR merged! Thanks! 🎉"
-if (( merge_delay > 0 )); then
-  act gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-      -f body="${merged_comment}" \
-      || echo "::warning::Could not comment on pull request ${PULL_REQUEST}."
-  if [[ "${DRY_RUN}" == true ]]; then
-    echo "Would sleep ${merge_delay} seconds, then run this script again with MERGE_DELAY=0 to check everything once more."
-  else
-    sleep "${merge_delay}"
-    exec env MERGE_DELAY=0 ANNOUNCED_HEAD="${sha}" COMMENTED=true bash "${BASH_SOURCE[0]}"
-  fi
-fi
 GH_TOKEN="${merge_token}" act gh pr merge "${PULL_REQUEST}" --repo "${REPOSITORY}" "${merge_option}" --match-head-commit "${sha}" \
     ${credit[@]+"${credit[@]}"}
 # A dry run merged nothing: the steps after it must not take the pull request for merged.
@@ -213,11 +226,9 @@ if [[ "${DRY_RUN}" != true ]]; then
 fi
 
 # The pull request is merged whether or not the comment can be posted.
-if [[ "${COMMENTED:-false}" != true ]]; then
-  act gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-      -f body="${merged_comment}" \
-      || echo "::warning::Could not comment on the merged pull request ${PULL_REQUEST}."
-fi
+act gh api --method POST "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+    -f body="${merged_comment}" \
+    || echo "::warning::Could not comment on the merged pull request ${PULL_REQUEST}."
 
 # A merge made with the token of a workflow starts no workflow.
 if [[ "${with_workflows_token}" == false && -n "${START_WORKFLOWS}" ]]; then
