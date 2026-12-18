@@ -2,7 +2,7 @@
 
 Merges a pull request once its reviewer has found its head free of major issues and every check of
 that head has passed.  It is meant to be started by the comment of the reviewer, so that a pull
-request is merged as soon as it is ready, without anyone to do it.
+request can be merged as soon as it is ready, or its readiness can be announced without merging it.
 
 ## Conditions
 
@@ -22,20 +22,21 @@ action may be started again, and tells why in a notice):
 The head is merged with `--match-head-commit`, so a push made after the checks are read is not
 merged by accident.  No code of the pull request is checked out or run.
 
-## Delay before the merge
+## Announce readiness and leave the pull request open
 
-With `delay: N`, once the pull request is ready the action posts the comment "PR merged! Thanks! 🎉"
-and keeps the pull request open for N seconds, then runs its script again from the start, so every
-condition is read again before the merge, and a head which changed during the wait is left for its
-own delay (the head is still merged with `--match-head-commit`).  The default `0` merges at once,
-then comments.
+With `auto-merge: false` (the default), once every applicable condition above holds, the action posts
+"PR ready to be merged! Thanks! 🎉" and exits, leaving the pull request and its branch open.
+It makes no merge request, does not delete the branch or start post-merge workflows, and sets none
+of the merge outputs. The comment includes an invisible marker identifying the eligible head, so
+repeated triggers for that head do not post another readiness comment when using the standard
+workflow token or the owner's token. A failure to post the readiness notification fails the action.
 
-Why: the monitor of a session (Auto-fix of the desktop app) only sees open pull requests, and turns
-off at the merge.  Merging seconds after the verdict of the reviewer means the session never sees the
-verdict nor the comment.  If a condition fails during the wait, the comment has been posted though
-nothing is merged.  Give the job a `timeout-minutes` above the delay plus the wait for the check of
-the reviewers (up to 180 s, twice).  Later triggers for the same pull request queue behind the running
-one when the concurrency group does not cancel it.
+Why: Claude Code Auto-fix monitors only open pull requests. A pre-merge comment saying that a PR
+was merged could be missed or misleading if merging fails. The session can see the readiness
+notification and the pull request remains open until a separate, explicit merge.
+
+Set `auto-merge: true` to merge immediately once every condition holds. The action posts its
+merge confirmation only after the actual merge.
 
 ## Pull requests of contributors
 
@@ -116,6 +117,7 @@ jobs:
           pull-request: ${{ github.event.issue.number || inputs.pull_request }}
           workflows-token: ${{ secrets.PAT_TOKEN }}
           delete-branch: true
+          auto-merge: false
           start-workflows: coverage.yml roundtrip.yml
 ```
 
@@ -142,7 +144,7 @@ request cannot change what merges it.
 | `contributors` | `false` | Whether to merge the pull requests of contributors' forks |
 | `contributor-checks` | the three gates | Checks which those have to have, one per line |
 | `contributor-title` | Conventional Commits | Pattern of their title; any if empty |
-| `delay` | `0` | Seconds (at most 1800) to wait before merging, after announcing it; see below |
+| `auto-merge` | `false` | Merge when true; otherwise announce readiness and leave the pull request open |
 | `dry-run` | `false` | Tells what would be done, without doing it |
 
 Outputs: `merged`, `branch` and `sha`, set only when the pull request was merged (never in a dry run).
