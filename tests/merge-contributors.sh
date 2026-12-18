@@ -7,7 +7,7 @@ trap 'rm -rf -- "${tmp}"' EXIT
 export GH_TOKEN=mock WORKFLOWS_TOKEN='' OWNER=owner REPOSITORY=owner/repo DEFAULT_BRANCH=main PULL_REQUEST=1
 export REVIEWER=codex RECEIPT_MARKER=receipt CLEAN_TEXT=clean APPROVERS=approver IGNORE_CHECK=relay
 export REQUIRED_CHECK='Request Codex review' HOLD_LABEL=hold MERGE_METHOD=squash START_WORKFLOWS=''
-export DELETE_BRANCH=true DRY_RUN=false ATTEMPTS=1 CONTRIBUTORS=true READY_ONLY=false MERGE_DELAY=0
+export DELETE_BRANCH=true DRY_RUN=false ATTEMPTS=1 CONTRIBUTORS=true AUTO_MERGE=true
 export CONTRIBUTOR_CHECKS=$'First gate\nSecond gate\n'
 export CONTRIBUTOR_TITLE='^(feat|fix)(\([^)]*\))?!?: .'
 export LOG="$tmp/log" DATA="$tmp" GITHUB_OUTPUT="$tmp/output"
@@ -146,37 +146,37 @@ owner_pr() {
   change checks '.check_runs[2].conclusion = "success"'
 }
 
-reset; owner_pr; READY_ONLY=true START_WORKFLOWS=build.yml merge
+reset; owner_pr; AUTO_MERGE=false START_WORKFLOWS=build.yml merge
 ready || fail 'ready-only announces an eligible owner PR'
 no_merge_effects
 
-reset; owner_pr; MERGE_DELAY=5 merge
-ready || fail 'existing positive delay announces readiness and leaves the PR open'
+reset; owner_pr; (unset AUTO_MERGE; merge)
+ready || fail 'auto-merge is false by default'
 no_merge_effects
 
-reset; READY_ONLY=true merge
+reset; AUTO_MERGE=false merge
 ready || fail 'ready-only announces an eligible contributor PR'
 no_merge_effects
 
 reset; owner_pr; change files '. += [{filename:".github/workflows/x.yml"}]'
-READY_ONLY=true merge
+AUTO_MERGE=false merge
 ready || fail 'ready-only does not need a token to merge workflow files'
 no_merge_effects
 
-reset; owner_pr; READY_ONLY=true DRY_RUN=true merge
+reset; owner_pr; AUTO_MERGE=false DRY_RUN=true merge
 ! ready || fail 'dry run posts no readiness notification'
 grep -q 'Would run: .*PR ready to be merged!' "$tmp/out" || fail 'dry run reports the readiness notification'
 no_merge_effects
 
-reset; owner_pr; change pull '.labels = [{name:"hold"}]'; READY_ONLY=true merge
+reset; owner_pr; change pull '.labels = [{name:"hold"}]'; AUTO_MERGE=false merge
 ! ready || fail 'held PR is not announced'
 no_merge_effects
 
-reset; owner_pr; change checks '.check_runs[0].conclusion = "failure"'; READY_ONLY=true merge
+reset; owner_pr; change checks '.check_runs[0].conclusion = "failure"'; AUTO_MERGE=false merge
 ! ready || fail 'failed check is not announced'
 no_merge_effects
 
-reset; owner_pr; echo '[]' > "$tmp/comments"; READY_ONLY=true merge
+reset; owner_pr; echo '[]' > "$tmp/comments"; AUTO_MERGE=false merge
 ! ready || fail 'missing review is not announced'
 no_merge_effects
 
@@ -185,19 +185,23 @@ reset; owner_pr
 jq --arg sha "$sha" '. += [{user:{login:"github-actions[bot]"}, body:("PR ready to be merged! Thanks! 🎉\n\n<!-- merge-ready:v1 " + $sha + " -->")}]' \
     "$tmp/comments" > "$tmp/changed"
 mv "$tmp/changed" "$tmp/comments"
-READY_ONLY=true merge
+AUTO_MERGE=false merge
 ! ready || fail 'an existing readiness notice for the same head is not repeated'
 no_merge_effects
 
-reset; owner_pr; READY_ONLY=true CHANGE_ON_REREAD='.head.sha = "new-head"' merge
+reset; owner_pr; AUTO_MERGE=false CHANGE_ON_REREAD='.head.sha = "new-head"' merge
 ! ready || fail 'a head changed before announcement is not announced'
 no_merge_effects
 
-reset; owner_pr; READY_ONLY=true CHANGE_ON_REREAD='.labels = [{name:"hold"}]' merge
+reset; owner_pr; AUTO_MERGE=false CHANGE_ON_REREAD='.labels = [{name:"hold"}]' merge
 ! ready || fail 'a hold added before announcement is not announced'
 no_merge_effects
 
-reset; owner_pr; if READY_ONLY=true COMMENT_FAILS=1 merge; then fail 'readiness notice failure fails the action'; fi
+reset; owner_pr; if AUTO_MERGE=false COMMENT_FAILS=1 merge; then fail 'readiness notice failure fails the action'; fi
+no_merge_effects
+
+reset; owner_pr; if AUTO_MERGE=invalid merge; then fail 'invalid auto-merge must fail'; fi
+! ready || fail 'invalid auto-merge posts no readiness notice'
 no_merge_effects
 
 echo 'All tests of the merge and readiness notification passed.'
