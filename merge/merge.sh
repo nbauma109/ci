@@ -4,7 +4,7 @@
 #
 # The environment holds GH_TOKEN, WORKFLOWS_TOKEN, OWNER, REPOSITORY, DEFAULT_BRANCH, PULL_REQUEST,
 # REVIEWER, RECEIPT_MARKER, CLEAN_TEXT, APPROVERS, IGNORE_CHECK, REQUIRED_CHECK, HOLD_LABEL, MERGE_METHOD, START_WORKFLOWS,
-# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, READY_ONLY, MERGE_DELAY and DRY_RUN.
+# DELETE_BRANCH, CONTRIBUTORS, CONTRIBUTOR_CHECKS, CONTRIBUTOR_TITLE, AUTO_MERGE and DRY_RUN.
 # No code of the pull request is checked out or run.
 set -euo pipefail
 
@@ -24,22 +24,11 @@ act() {
 }
 
 [[ "${PULL_REQUEST}" =~ ^[0-9]+$ ]] || leave "its number is not a number."
-merge_delay="${MERGE_DELAY:-0}"
-if [[ ! "${merge_delay}" =~ ^[0-9]+$ ]] || (( 10#${merge_delay} > 1800 )); then
-  echo "::error::'${merge_delay}' is not a delay in seconds (0 to 1800)."
-  exit 1
-fi
-merge_delay=$(( 10#${merge_delay} ))
-ready_only="${READY_ONLY:-false}"
-case "${ready_only}" in
+auto_merge="${AUTO_MERGE:-false}"
+case "${auto_merge}" in
   true | false) ;;
-  *) echo "::error::ready-only must be true or false."; exit 1 ;;
+  *) echo "::error::auto-merge must be true or false."; exit 1 ;;
 esac
-# The positive delay in existing callers was used to keep the PR visible to Auto-fix.
-# Do not close those PRs automatically any more. New callers should use ready-only: true.
-if (( merge_delay > 0 )); then
-  ready_only=true
-fi
 case "${MERGE_METHOD}" in
   squash | merge | rebase) ;;
   *) echo "::error::'${MERGE_METHOD}' is not a way to merge."; exit 1 ;;
@@ -169,7 +158,7 @@ fi
 
 # In readiness-only mode, the session monitor still sees the open pull request. Never merge,
 # delete its branch, start post-merge workflows, or claim it was merged.
-if "${ready_only}"; then
+if [[ "${auto_merge}" == false ]]; then
   # The head or hold label may have changed while waiting for the checks.
   current_pr="$(gh api "repos/${REPOSITORY}/pulls/${PULL_REQUEST}")"
   jq --exit-status --arg sha "${sha}" --arg label "${HOLD_LABEL}" --arg base "${DEFAULT_BRANCH}" \
