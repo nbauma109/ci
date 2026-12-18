@@ -24,7 +24,7 @@ merged by accident.  No code of the pull request is checked out or run.
 
 ## Announce readiness and leave the pull request open
 
-With `ready-only: true`, once every applicable condition above holds, the action posts
+With `auto-merge: false` (the default), once every applicable condition above holds, the action posts
 "PR ready to be merged! Thanks! 🎉" and exits, leaving the pull request and its branch open.
 It makes no merge request, does not delete the branch or start post-merge workflows, and sets none
 of the merge outputs. The comment includes an invisible marker identifying the eligible head, so
@@ -35,9 +35,8 @@ Why: Claude Code Auto-fix monitors only open pull requests. A pre-merge comment 
 was merged could be missed or misleading if merging fails. The session can see the readiness
 notification and the pull request remains open until a separate, explicit merge.
 
-Existing callers with a positive `delay` also use this mode; the input is deprecated. Update them
-to `ready-only: true` when convenient. A caller with no positive delay and `ready-only: false`
-continues to merge immediately and posts its thank-you comment only after the actual merge.
+Set `auto-merge: true` to merge immediately once every condition holds. The action posts its
+merge confirmation only after the actual merge.
 
 ## Pull requests of contributors
 
@@ -118,6 +117,7 @@ jobs:
           pull-request: ${{ github.event.issue.number || inputs.pull_request }}
           workflows-token: ${{ secrets.PAT_TOKEN }}
           delete-branch: true
+          auto-merge: false
           start-workflows: coverage.yml roundtrip.yml
 ```
 
@@ -144,8 +144,7 @@ request cannot change what merges it.
 | `contributors` | `false` | Whether to merge the pull requests of contributors' forks |
 | `contributor-checks` | the three gates | Checks which those have to have, one per line |
 | `contributor-title` | Conventional Commits | Pattern of their title; any if empty |
-| `ready-only` | `false` | Announce readiness and leave the pull request open |
-| `delay` | `0` | Deprecated: a positive value (at most 1800) enables readiness-only mode |
+| `auto-merge` | `false` | Merge when true; otherwise announce readiness and leave the pull request open |
 | `dry-run` | `false` | Tells what would be done, without doing it |
 
 Outputs: `merged`, `branch` and `sha`, set only when the pull request was merged (never in a dry run).
