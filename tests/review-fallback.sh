@@ -59,121 +59,112 @@ ask_sourcery='@sourcery-ai review'
 echo '{"statuses":[]}' > "$tmp/status"
 fallback() { bash "$root/review-fallback/review-fallback.sh" > /dev/null; }
 
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
-fallback
-asked "${ask_devin}" || fail 'Codex limit asks Devin'
-! asked "${ask_sourcery}" || fail 'Sourcery is not asked before Devin refuses'
-grep -q 'THUMBS_UP' "$LOG" || fail 'the limit gets a thumbs up'
-! asked '@coderabbitai review' || fail 'CodeRabbit is not asked yet'
-
-echo '{"check_runs":[]}' > "$tmp/checks"
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
-fallback
-asked "${ask_devin}" || fail 'Codex limit asks Devin'
-! asked "${ask_sourcery}" || fail 'Sourcery is not asked before Devin refuses'
-
-check() { # name title summary
-  jq -nc --arg n "$1" --arg t "$2" --arg s "$3" '{check_runs:[{name:$n,status:"completed",
-      completed_at:"2026-01-01T00:04:00Z",id:7,output:{title:$t,summary:$s}}]}' > "$tmp/checks"
+codex_limit="$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)"
+ask_rabbit='@coderabbitai review'
+no_request() {
+  ! grep -q 'comments --silent' "$LOG" || fail "$1"
 }
-asked_sourcery="$(comment owner "${ask_sourcery} $SHA" 3)"
-check 'Sourcery review' 'Skipped' 'Sourcery has reached its review limit for now, so it did not review.<!-- x -->'
-given "$asked_sourcery" ''
-fallback
-asked '@coderabbitai review' || fail 'a limit said by the check alone asks CodeRabbit'
+only_request() {
+  asked "$1" || fail "expected $1"
+  [[ "$(grep -c 'comments --silent' "$LOG")" == 1 ]] || fail 'exactly one request'
+  grep -q "review-fallback $SHA" "$LOG" || fail 'request records its head'
+  grep -q 'THUMBS_UP' "$LOG" || fail 'the limit gets a thumbs up'
+}
 
-check 'Sourcery review' 'Skipped' 'The pull request does not have any of the configured review labels'
-given "$asked_sourcery" ''
+unset FALLBACK_REVIEWER
+given "$codex_limit" ''
 fallback
-! asked '@coderabbitai review' || fail 'a missing label is not a limit'
+only_request "$ask_devin"
 
-check 'CodeRabbit' 'Review rate limited' ''
-given "$(comment owner "@coderabbitai review $SHA" 3)" ''
-fallback
-asked 'No reviewer could review' || fail 'the last limit is said'
-echo '{"check_runs":[]}' > "$tmp/checks"
+for choice in devin sourcery coderabbit; do
+  case "$choice" in
+    devin) expected="$ask_devin" ;;
+    sourcery) expected="$ask_sourcery" ;;
+    coderabbit) expected="$ask_rabbit" ;;
+  esac
+  given "$codex_limit" ''
+  FALLBACK_REVIEWER="$choice" fallback
+  only_request "$expected"
+done
 
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" ''
+# Stub the random selection, validating its complete pool, to cover every possible outcome.
+cat > "$tmp/bin/shuf" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == '-n 1 -e devin sourcery coderabbit' ]] || exit 1
+echo shuf >> "$LOG"
+echo "$RANDOM_PICK"
+MOCK
+chmod +x "$tmp/bin/shuf"
+for choice in devin sourcery coderabbit; do
+  case "$choice" in
+    devin) expected="$ask_devin" ;;
+    sourcery) expected="$ask_sourcery" ;;
+    coderabbit) expected="$ask_rabbit" ;;
+  esac
+  given "$codex_limit" ''
+  RANDOM_PICK="$choice" FALLBACK_REVIEWER=random fallback
+  only_request "$expected"
+  grep -qx shuf "$LOG" || fail 'random selects from the pool'
+
+  # A previous fallback request is terminal under all settings, regardless of its response.
+  for setting in devin sourcery coderabbit random; do
+    given "$(printf '%s\n' "$codex_limit"; comment owner "$expected $SHA" 3
+             comment "$devin" 'Devin Review: Rate limit exceeded' 4
+             comment 'sourcery-ai[bot]' 'Sorry, review limit reached' 4
+             comment 'coderabbitai[bot]' 'Rate Limit Exceeded' 4)" ''
+    RANDOM_PICK="$choice" FALLBACK_REVIEWER="$setting" fallback
+    no_request 'already requested: never advance or reselect'
+    ! grep -qx shuf "$LOG" || fail 'random is not rolled again'
+  done
+done
+
+given "$codex_limit" ''
+if FALLBACK_REVIEWER=wrong fallback 2>/dev/null; then fail 'invalid choice accepted'; fi
+[[ ! -s "$LOG" ]] || fail 'invalid choice must not contact GitHub'
+
+given "$codex_limit" ''
+DRY_RUN=true FALLBACK_REVIEWER=sourcery fallback
+no_request 'dry run never posts'
+! grep -q 'addReaction' "$LOG" || fail 'dry run never reacts'
+
+given "$codex_limit" ''
 echo 'node-2026-01-01T00:02:00Z' > "$tmp/acked"
 fallback
-! asked "${ask_devin}" || fail 'an acknowledged limit is ignored'
+no_request 'an acknowledged limit is ignored'
 ! grep -q 'addReaction' "$LOG" || fail 'it is not acknowledged again'
 : > "$tmp/acked"
 
-# The bug of jd-core 619 and 620: a limit answered one day, a clean verdict of the same head later.
+# A Codex verdict of the same head stops fallback regardless of earlier refusals.
 receipt="<!-- codex-review-receipt:v1 -->
 Codex Review: Didn't find any major issues.
 **Reviewed commit:** \`${SHA:0:10}\`"
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
-         comment owner '@codex review' 3; comment "$codex" "$receipt" 4)" ''
+given "$(printf '%s\n' "$codex_limit"; comment "$codex" "$receipt" 4)" ''
 fallback
-! asked "${ask_devin}" || fail 'a head reviewed since the limit asks nobody'
+no_request 'reviewed head asks nobody'
 
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
-         comment "$codex" "${receipt/${SHA:0:10}/ffffffffff}" 3)" ''
+given "$(printf '%s\n' "$codex_limit"; comment "$codex" "${receipt/${SHA:0:10}/ffffffffff}" 3)" ''
 fallback
-asked "${ask_devin}" || fail 'a receipt of another commit does not count'
+only_request "$ask_devin"
 
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)" \
-      "$(review 'coderabbitai[bot]' APPROVED "$SHA")"
+given "$codex_limit" "$(review 'coderabbitai[bot]' APPROVED "$SHA")"
 fallback
-! asked "${ask_devin}" || fail 'an approved head asks nobody'
+no_request 'approved head asks nobody'
 
 given "$(comment "$codex" "$limit" 1; comment owner "@codex review this commit $SHA" 2)" ''
 fallback
-! asked "${ask_devin}" || fail 'a limit older than the request is ignored'
+no_request 'stale limit ignored'
 
-given "$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
-         comment owner "${ask_sourcery} $SHA" 3
-         comment 'sourcery-ai[bot]' 'Sorry @owner, you have reached your weekly rate limit' 4)" ''
+given "$(comment owner "@codex review this commit $SHA" 1; comment someone "$limit" 2)" ''
 fallback
-! asked "${ask_sourcery}" || fail 'Sourcery is asked once for a head'
-asked '@coderabbitai review' || fail 'Sourcery limit asks CodeRabbit'
+no_request 'untrusted limit ignored'
 
-# Devin gets a single request; only an explicit refusal advances to Sourcery.
-chain="$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2
-         comment owner "/devin review $SHA" 3)"
-given "$chain" ''
+given "$(comment "$codex" "$limit" 2)" ''
 fallback
-! asked "$ask_devin" || fail 'Devin is asked only once'
-! asked "$ask_sourcery" || fail 'pending Devin does not ask Sourcery'
-given "$(printf '%s\n' "$chain"; comment "$devin" 'Starting Devin Review.' 4)" ''
-fallback
-! asked "$ask_sourcery" || fail 'Devin acknowledgement is not a refusal'
+no_request 'no Codex request for head'
 
-given "$(printf '%s\n' "$chain"; comment "$devin" 'Devin Review: Rate limit exceeded' 4)" ''
+given "$(printf '%s\n' "$codex_limit"; comment owner "$ask_devin ffff" 3)" ''
 fallback
-asked "$ask_sourcery" || fail 'Devin refusal asks Sourcery'
-! asked '@coderabbitai review' || fail 'only one handover at a time'
-grep -q 'THUMBS_UP' "$LOG" || fail 'Devin refusal is acknowledged'
-
-given "$(printf '%s\n' "$chain"; comment someone 'Devin Review: Rate limit exceeded' 4)" ''
-fallback
-! asked "$ask_sourcery" || fail 'untrusted refusal ignored'
-
-given "$(printf '%s\n' "$chain"; comment "$devin" 'Devin Review: Rate limit exceeded' 2)" ''
-fallback
-! asked "$ask_sourcery" || fail 'stale refusal ignored'
-
-given "$chain" ''
-jq -nc '{statuses:[{context:"Devin Review",creator:{login:"devin-ai-integration[bot]"},
-    state:"failure",updated_at:"2026-01-01T00:04:00Z",description:"Rate limit exceeded",id:9}]}' > "$tmp/status"
-fallback
-asked "$ask_sourcery" || fail 'Devin refusal status asks Sourcery'
-jq '.statuses[0].creator.login = "someone"' "$tmp/status" > "$tmp/fake-status"
-mv "$tmp/fake-status" "$tmp/status"
-given "$chain" ''
-fallback
-! asked "$ask_sourcery" || fail 'untrusted status ignored'
-echo '{"statuses":[]}' > "$tmp/status"
-
-# A later completed status can stop fallback but is not a clean merge verdict.
-given "$(printf '%s\n' "$chain"; comment "$devin" 'Devin Review: Rate limit exceeded' 4)" ''
-jq -nc '{statuses:[{context:"Devin Review",creator:{login:"devin-ai-integration[bot]"},
-    state:"success",updated_at:"2026-01-01T00:05:00Z",description:"Completed analysis in 34s",id:9}]}' > "$tmp/status"
-fallback
-! asked "$ask_sourcery" || fail 'completed Devin status stops handover'
-echo '{"statuses":[]}' > "$tmp/status"
+only_request "$ask_devin"
 
 devin_review() {
   review "$devin" COMMENTED "${2:-$SHA}" | jq -c --arg b "$1" '.body = $b'
@@ -182,18 +173,13 @@ devin_clean=$'## ✅ Devin Review: No Issues Found\n\nDevin Review analyzed this
 devin_findings='**Devin Review** found 2 potential issues.'
 devin_new_findings=$'> [!NOTE]\n> **Newer findings are available below.**\n\n**Devin Review** found 1 new potential issue.'
 for summary in "$devin_clean" "$devin_findings" "$devin_new_findings"; do
-  given "$(printf '%s\n' "$chain"; comment "$devin" 'Devin Review: Rate limit exceeded' 4)" "$(devin_review "$summary")"
+  given "$codex_limit" "$(devin_review "$summary")"
   fallback
-  ! asked "$ask_sourcery" || fail 'completed Devin review stops fallback even with older refusal'
+  no_request 'completed review stops fallback even with earlier Codex refusal'
 done
-given "$(printf '%s\n' "$chain"; comment "$devin" 'Devin Review: Rate limit exceeded' 4)" "$(devin_review "$devin_clean" ffff)"
+given "$codex_limit" "$(devin_review "$devin_clean" ffff)"
 fallback
-asked "$ask_sourcery" || fail 'old Devin review does not stop fallback'
-
-given "$(printf '%s\n' "$chain"; comment "$devin" 'Devin Review: Rate limit exceeded' 4; comment owner "$ask_sourcery $SHA" 5)" ''
-fallback
-! asked "$ask_sourcery" || fail 'Sourcery requested only once'
-! asked '@coderabbitai review' || fail 'pending Sourcery does not request CodeRabbit'
+only_request "$ask_devin"
 
 export DEFAULT_BRANCH=main REVIEWER="$codex" RECEIPT_MARKER=receipt CLEAN_TEXT=clean \
     APPROVERS='devin-ai-integration[bot] sourcery-ai[bot] coderabbitai[bot]' IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
