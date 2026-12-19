@@ -64,7 +64,7 @@ existing checks and merge conditions are unchanged.
   when no issues are found.
   For Devin, include the `status` event for the `Devin Review` context so merge readiness can
   be rechecked once the status completes. Retain check/status support for the other bots.
-  A clean cubic review or native approval is required; passing checks alone are not sufficient.
+  A supported clean review or native approval is required; passing checks alone are not sufficient.
 - Keep the per-PR concurrency group with `cancel-in-progress: false`, and the existing
   read/write permissions for the review relay, so simultaneous deliveries do not duplicate
   requests.

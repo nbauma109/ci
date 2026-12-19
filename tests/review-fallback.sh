@@ -41,9 +41,10 @@ comment() { # login body minute
   jq -nc --arg l "$1" --arg b "$2" --arg t "2026-01-01T00:0$3:00Z" \
       '{user:{login:$l},body:$b,created_at:$t,submitted_at:$t,node_id:("node-" + $t)}'
 }
-review() { # login state commit
-  jq -nc --arg l "$1" --arg s "$2" --arg c "$3" \
-      '{user:{login:$l},state:$s,commit_id:$c,body:"",submitted_at:"2026-01-01T00:05:00Z",node_id:"approval"}'
+review() { # login state commit [body]
+  local login="$1" state="$2" commit="$3" body="${4:-}"
+  jq -nc --arg l "$login" --arg s "$state" --arg c "$commit" --arg b "$body" \
+      '{user:{login:$l},state:$s,commit_id:$c,body:$b,submitted_at:"2026-01-01T00:05:00Z",node_id:"approval"}'
 }
 given() { # comments, reviews
   jq -sc . <<< "$1" > "$tmp/comments"
@@ -57,6 +58,8 @@ codex='chatgpt-codex-connector[bot]'
 ask_devin='/devin review'
 devin='devin-ai-integration[bot]'
 ask_sourcery='@sourcery-ai review'
+readonly sourcery='sourcery-ai[bot]'
+readonly coderabbit='coderabbitai[bot]'
 echo '{"statuses":[]}' > "$tmp/status"
 fallback() { bash "$root/review-fallback/review-fallback.sh" > /dev/null; }
 
@@ -65,13 +68,26 @@ ask_rabbit='@coderabbitai review'
 ask_cubic='@cubic-dev-ai review this PR'
 cubic='cubic-dev-ai[bot]'
 no_request() {
-  ! grep -q 'comments --silent' "$LOG" || fail "$1"
+  local reason="$1"
+  ! grep -q 'comments --silent' "$LOG" || fail "$reason"
 }
 only_request() {
-  asked "$1" || fail "expected $1"
+  local expected="$1"
+  asked "$expected" || fail "expected $expected"
   [[ "$(grep -c 'comments --silent' "$LOG")" == 1 ]] || fail 'exactly one request'
   grep -q "review-fallback $SHA" "$LOG" || fail 'request records its head'
-  grep -q 'THUMBS_UP' "$LOG" || fail 'the limit gets a thumbs up'
+  [[ "$(grep -c 'addReaction.*THUMBS_UP' "$LOG")" == 1 ]] || fail 'the limit gets one thumbs up mutation'
+}
+
+expected_command() {
+  local choice="$1"
+  case "$choice" in
+    devin) echo "$ask_devin" ;;
+    sourcery) echo "$ask_sourcery" ;;
+    coderabbit) echo "$ask_rabbit" ;;
+    cubic) echo "$ask_cubic" ;;
+    *) fail "unexpected test reviewer: $choice" ;;
+  esac
 }
 
 unset FALLBACK_REVIEWER
@@ -80,12 +96,7 @@ fallback
 only_request "$ask_devin"
 
 for choice in devin sourcery coderabbit cubic; do
-  case "$choice" in
-    devin) expected="$ask_devin" ;;
-    sourcery) expected="$ask_sourcery" ;;
-    coderabbit) expected="$ask_rabbit" ;;
-    cubic) expected="$ask_cubic" ;;
-  esac
+  expected="$(expected_command "$choice")"
   given "$codex_limit" ''
   FALLBACK_REVIEWER="$choice" fallback
   only_request "$expected"
@@ -100,12 +111,7 @@ echo "$RANDOM_PICK"
 MOCK
 chmod +x "$tmp/bin/shuf"
 for choice in devin sourcery coderabbit cubic; do
-  case "$choice" in
-    devin) expected="$ask_devin" ;;
-    sourcery) expected="$ask_sourcery" ;;
-    coderabbit) expected="$ask_rabbit" ;;
-    cubic) expected="$ask_cubic" ;;
-  esac
+  expected="$(expected_command "$choice")"
   given "$codex_limit" ''
   RANDOM_PICK="$choice" FALLBACK_REVIEWER=random fallback
   only_request "$expected"
@@ -115,8 +121,8 @@ for choice in devin sourcery coderabbit cubic; do
   for setting in devin sourcery coderabbit cubic random; do
     given "$(printf '%s\n' "$codex_limit"; comment owner "$expected $SHA" 3
              comment "$devin" 'Devin Review: Rate limit exceeded' 4
-             comment 'sourcery-ai[bot]' 'Sorry, review limit reached' 4
-             comment 'coderabbitai[bot]' 'Rate Limit Exceeded' 4
+             comment "$sourcery" 'Sorry, review limit reached' 4
+             comment "$coderabbit" 'Rate Limit Exceeded' 4
              comment "$cubic" 'Review limit reached' 4)" ''
     RANDOM_PICK="$choice" FALLBACK_REVIEWER="$setting" fallback
     no_request 'already requested: never advance or reselect'
@@ -127,6 +133,12 @@ done
 given "$codex_limit" ''
 if FALLBACK_REVIEWER=wrong fallback 2>/dev/null; then fail 'invalid choice accepted'; fi
 [[ ! -s "$LOG" ]] || fail 'invalid choice must not contact GitHub'
+
+# Even a broken random selector must not post or acknowledge a review.
+given "$codex_limit" ''
+if RANDOM_PICK=wrong FALLBACK_REVIEWER=random fallback 2>/dev/null; then fail 'invalid random selection accepted'; fi
+no_request 'invalid random selection never posts'
+! grep -q 'addReaction' "$LOG" || fail 'invalid random selection never reacts'
 
 given "$codex_limit" ''
 DRY_RUN=true FALLBACK_REVIEWER=cubic fallback
@@ -152,7 +164,7 @@ given "$(printf '%s\n' "$codex_limit"; comment "$codex" "${receipt/${SHA:0:10}/f
 fallback
 only_request "$ask_devin"
 
-given "$codex_limit" "$(review 'coderabbitai[bot]' APPROVED "$SHA")"
+given "$codex_limit" "$(review "$coderabbit" APPROVED "$SHA")"
 fallback
 no_request 'approved head asks nobody'
 
@@ -173,7 +185,8 @@ fallback
 only_request "$ask_devin"
 
 devin_review() {
-  review "$devin" COMMENTED "${2:-$SHA}" | jq -c --arg b "$1" '.body = $b'
+  local body="$1" commit="${2:-$SHA}"
+  review "$devin" COMMENTED "$commit" "$body"
 }
 devin_clean=$'## ✅ Devin Review: No Issues Found\n\nDevin Review analyzed this PR and found no bugs or issues to report.'
 devin_findings='**Devin Review** found 2 potential issues.'
@@ -190,7 +203,8 @@ only_request "$ask_devin"
 # Based on real public cubic reviews (browser-use/jev-ultrafast#82 and
 # RocketChat/Rocket.Chat#41990). Ignore the variable re-trigger link and delivery ID.
 cubic_review() {
-  review "$cubic" COMMENTED "${2:-$SHA}" | jq -c --arg b "$1" '.body = $b'
+  local body="$1" commit="${2:-$SHA}"
+  review "$cubic" COMMENTED "$commit" "$body"
 }
 cubic_clean=$'<!-- cubic:review-summary:start -->\n**No issues found** across 1 file\n<!-- cubic:review-summary:end -->'
 cubic_confidence=$'<!-- cubic:review-summary:start -->\n<!-- cubic:review-summary:confidence-score:5/5 -->\n**No issues found** across 2 files\n\nConfidence score: **5/5**\n<!-- cubic:review-summary:end -->'
@@ -213,7 +227,7 @@ fallback
 no_request 'native cubic approval stops fallback'
 
 export DEFAULT_BRANCH=main REVIEWER="$codex" RECEIPT_MARKER=receipt CLEAN_TEXT=clean \
-    APPROVERS='devin-ai-integration[bot] sourcery-ai[bot] coderabbitai[bot] cubic-dev-ai[bot]' IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
+    APPROVERS="$devin $sourcery $coderabbit $cubic" IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
     HOLD_LABEL=hold MERGE_METHOD=squash START_WORKFLOWS='' DELETE_BRANCH=false WORKFLOWS_TOKEN='' \
     GITHUB_OUTPUT="$tmp/output" ATTEMPTS=2 DELAY=0 AUTO_MERGE=true
 echo '{"check_runs":[{"name":"flow","status":"completed","conclusion":"success","app":{"slug":"actions"}},
@@ -239,7 +253,7 @@ given '' "$(devin_review "$devin_clean"; devin_review "$devin_new_findings")"
 ! merged || fail 'later incremental Devin findings cancel the clean review'
 given '' "$(devin_review "$devin_findings")"
 ! merged || fail 'Devin findings do not merge'
-given '' "$(review someone COMMENTED "$SHA" | jq -c --arg b "$devin_clean" '.body = $b')"
+given '' "$(review someone COMMENTED "$SHA" "$devin_clean")"
 ! merged || fail 'untrusted clean review does not merge'
 
 # cubic verdicts must come from the bot, be submitted for this head, and be explicitly clean.
@@ -257,7 +271,7 @@ for summary in "$cubic_findings" "$cubic_incremental" 'Review limit reached' '**
 done
 given '' "$(cubic_review "$cubic_clean" ffff)"
 ! merged || fail 'stale cubic review does not merge'
-given '' "$(review someone COMMENTED "$SHA" | jq -c --arg b "$cubic_clean" '.body = $b')"
+given '' "$(review someone COMMENTED "$SHA" "$cubic_clean")"
 ! merged || fail 'untrusted cubic review does not merge'
 given '' "$(cubic_review "$cubic_clean"; review "$cubic" CHANGES_REQUESTED "$SHA")"
 ! merged || fail 'later cubic request for changes cancels clean review'
@@ -283,18 +297,19 @@ mv "$tmp/checks.pending" "$tmp/checks"
 ! merged || fail 'pending cubic check blocks clean cubic review'
 mv "$tmp/checks.original" "$tmp/checks"
 
-given '' "$(review 'sourcery-ai[bot]' APPROVED "$SHA")"   # no text at all: the state is the approval
+given '' "$(review "$sourcery" APPROVED "$SHA")"   # no text at all: the state is the approval
 merged || fail 'an approval of the head merges'
 grep -q HOORAY "$LOG" || fail 'the approval gets a hooray'
 
-given '' "$(review 'coderabbitai[bot]' APPROVED ffff)"
+given '' "$(review "$coderabbit" APPROVED ffff)"
 ! merged || fail 'an approval of an older head does not merge'
 
-given '' "$(review 'coderabbitai[bot]' APPROVED "$SHA"; review 'coderabbitai[bot]' CHANGES_REQUESTED "$SHA")"
+given '' "$(review "$coderabbit" APPROVED "$SHA"; review "$coderabbit" CHANGES_REQUESTED "$SHA")"
 ! merged || fail 'a later request for changes cancels an approval'
 
 praise() { # summary, state
-  review 'sourcery-ai[bot]' "${2:-COMMENTED}" "$SHA" | jq -c --arg b "$1" '.body = $b'
+  local body="$1" state="${2:-COMMENTED}"
+  review "$sourcery" "$state" "$SHA" "$body"
 }
 great="Hey - I've reviewed your changes and they look great!"
 footer=$'\n\n***\n\n<details>\n<summary>Share</summary>\n</details>\n<!-- Sourcery assessment -->'
@@ -316,6 +331,6 @@ given '' "$(review someone APPROVED "$SHA")"
 
 echo '{"check_runs":[{"name":"flow","status":"completed","conclusion":"success","app":{"slug":"actions"}},
   {"name":"build","status":"completed","conclusion":"failure","app":{"slug":"actions"}}]}' > "$tmp/checks"
-given '' "$(review 'sourcery-ai[bot]' APPROVED "$SHA")"
+given '' "$(review "$sourcery" APPROVED "$SHA")"
 ! merged || fail 'a failed check keeps it unmerged'
 echo 'All tests passed.'

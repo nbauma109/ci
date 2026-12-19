@@ -137,6 +137,7 @@ case "${fallback_reviewer}" in
   sourcery) command='@sourcery-ai review' ;;
   coderabbit) command='@coderabbitai review' ;;
   cubic) command='@cubic-dev-ai review this PR' ;;
+  *) echo "::error::Unexpected fallback reviewer: ${fallback_reviewer}."; exit 1 ;;
 esac
 
 # Request before acknowledging: a failed request can be retried on another delivery.
