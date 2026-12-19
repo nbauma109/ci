@@ -8,7 +8,8 @@ fallback reviewer for the current head, then gives the Codex refusal a thumbs up
 | `devin` (default) | `/devin review` |
 | `sourcery` | `@sourcery-ai review` |
 | `coderabbit` | `@coderabbitai review` |
-| `random` | One of the three above, chosen uniformly at the first fallback request |
+| `cubic` | `@cubic-dev-ai review this PR` |
+| `random` | One of the four above, chosen uniformly at the first fallback request |
 
 For example:
 
@@ -20,7 +21,7 @@ For example:
     fallback-reviewer: random
 ```
 
-Install every reviewer eligible for your configuration (all three for `random`) and disable
+Install every reviewer eligible for your configuration (all four for `random`) and disable
 their automatic reviews. Random does not discover which apps are installed or available.
 
 The request carries an invisible marker with the current head SHA. Once any fallback has
@@ -46,12 +47,23 @@ existing checks and merge conditions are unchanged.
   [Devin Review docs](https://docs.devin.ai/work-with-devin/devin-review#triggering-a-review-from-a-pr-comment).
 - For Sourcery and CodeRabbit, install their GitHub apps and configure them for on-demand
   reviews.
+- For cubic, install the [cubic GitHub App](https://github.com/apps/cubic-dev-ai).
+  In cubic project Settings → AI review, select the repository (or All repositories) and
+  turn off AI reviews. Manual requests still work, without a `cubic.yaml`. See the
+  [AI review settings](https://docs.cubic.dev/ai-review/ai-review-settings#faq).
+  Disable independently triggered features such as auto-fix if enabled. PR description
+  generation is a separate setting; turn it off if you do not want automatic PR edits.
+  Public-repository reviews are subject to cubic's
+  [usage limits and safeguards](https://docs.cubic.dev/account/ai-review-usage).
 - Use the existing owner `request-token` (for example `secrets.PAT_TOKEN`) for the commands.
-  No additional API secret is required for these three GitHub apps.
+  No additional API secret is required for these four GitHub apps.
 - Include the selected bot's review/comment events in the caller's review relay/merge
-  workflow: `devin-ai-integration[bot]`, `sourcery-ai[bot]`, or `coderabbitai[bot]`.
+  workflow: `devin-ai-integration[bot]`, `sourcery-ai[bot]`, `coderabbitai[bot]`, or `cubic-dev-ai[bot]`.
+  For cubic, include submitted PR reviews; it publishes a GitHub comment review even
+  when no issues are found.
   For Devin, include the `status` event for the `Devin Review` context so merge readiness can
   be rechecked once the status completes. Retain check/status support for the other bots.
+  A clean cubic review or native approval is required; passing checks alone are not sufficient.
 - Keep the per-PR concurrency group with `cancel-in-progress: false`, and the existing
   read/write permissions for the review relay, so simultaneous deliveries do not duplicate
   requests.

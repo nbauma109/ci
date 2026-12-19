@@ -78,7 +78,7 @@ done <<< "${verdicts}"
 # The approval of a fallback reviewer counts too: its last verdict, if it is about this head.
 # Sourcery sometimes only comments that the changes look great, without approving: that counts, but
 # not when its assessment holds the approval back. A clean Devin Review summary also counts,
-# but a later findings summary cancels it. A generic successful Devin status is not a verdict.
+# as does a clean cubic summary; later findings cancel them. A successful check alone is not a verdict.
 praise="Hey - I've reviewed your changes and they look great!"
 for approver in ${APPROVERS}; do
   approval="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
@@ -90,10 +90,19 @@ for approver in ${APPROVERS}; do
           and ((.body // "") | test("(?m)^## ✅ Devin Review: No Issues Found|^\\*\\*Devin Review\\*\\* found [0-9]+ (new )?potential issues?\\."));
       def devin_clean: devin_summary and ((.body // "") | startswith("## ✅ Devin Review: No Issues Found"))
           and ((.body // "") | contains("Devin Review analyzed this PR and found no bugs or issues to report."));
+      def cubic_summary: .user.login == "cubic-dev-ai[bot]" and .state == "COMMENTED";
+      def cubic_clean: cubic_summary and
+          ((.body // "") | if contains("<!-- cubic:review-summary:start -->") then
+              split("<!-- cubic:review-summary:start -->")[1]
+              | if contains("<!-- cubic:review-summary:end -->") then . else "" end
+              | (split("<!-- cubic:review-summary:end -->")[0] // "")
+              | split("\n") | map(select(length > 0 and (startswith("<!--") | not))) | first // ""
+            else (split("\n")[0] // "") end
+            | test("^\\*\\*No issues found\\*\\* across [1-9][0-9]* files?$"));
       [.[] | select(.user.login == $login
           and ((.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))
-              or ((.body // "") | startswith("Hey - ")) or devin_summary))]
-          | last | select((.state == "APPROVED" or praised or devin_clean) and .commit_id == $sha) | .node_id')"
+              or ((.body // "") | startswith("Hey - ")) or devin_summary or cubic_summary))]
+          | last | select((.state == "APPROVED" or praised or devin_clean or cubic_clean) and .commit_id == $sha) | .node_id')"
   if [[ -n "${approval}" ]]; then
     clean=true
     act gh api graphql --silent -F subject="${approval}" \
@@ -111,7 +120,7 @@ for attempt in $(seq 1 "${ATTEMPTS:-18}"); do
   results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
       --jq '.check_runs[] | select(.name != env.IGNORE_CHECK)
           | [.name, .status, .conclusion // "none", .app.slug] | @tsv')"
-  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai)$/ { found = 1 } END { exit !found }' \
+  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai|cubic-dev-ai)$/ { found = 1 } END { exit !found }' \
       <<< "${results}" || break
   [[ "${attempt}" == "${ATTEMPTS:-18}" ]] || sleep "${DELAY:-10}"
 done

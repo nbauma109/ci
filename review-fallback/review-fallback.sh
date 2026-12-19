@@ -9,12 +9,13 @@ codex='chatgpt-codex-connector[bot]'
 devin='devin-ai-integration[bot]'
 sourcery='sourcery-ai[bot]'
 coderabbit='coderabbitai[bot]'
+cubic='cubic-dev-ai[bot]'
 
 # The default also applies when the script is invoked directly.
 fallback_reviewer="${FALLBACK_REVIEWER-devin}"
 case "${fallback_reviewer}" in
-  devin|sourcery|coderabbit|random) ;;
-  *) echo "::error::fallback-reviewer must be devin, sourcery, coderabbit or random."; exit 1 ;;
+  devin|sourcery|coderabbit|cubic|random) ;;
+  *) echo "::error::fallback-reviewer must be devin, sourcery, coderabbit, cubic or random."; exit 1 ;;
 esac
 
 # Runs a command which changes something, or only tells that it would.
@@ -54,9 +55,9 @@ said="$( {
 # Once the head has been reviewed, no other reviewer is asked, even though an earlier usage limit
 # answer or refusal about the same head is still in the conversation.  A review of the head is a Codex
 # receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or a review
-# summary of Sourcery or Devin (including findings).
+# summary of Sourcery, Devin or cubic (including findings).
 if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
-    --arg coderabbit "${coderabbit}" --arg devin "${devin}" \
+    --arg coderabbit "${coderabbit}" --arg devin "${devin}" --arg cubic "${cubic}" \
     'any(.[];
         (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
             and ((.body | capture("Reviewed commit:\\*\\* `(?<commit>[0-9a-f]{7,40})`") | .commit) as $commit
@@ -64,6 +65,10 @@ if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${
         or (.commit == $sha
             and (((.login == $sourcery or .login == $coderabbit) and .state == "APPROVED")
                 or (.login == $sourcery and (.body | startswith("Hey - ")))
+                or (.login == $cubic and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"
+                    or (.state == "COMMENTED" and ((.body | contains("<!-- cubic:review-summary:start -->")
+                        and contains("<!-- cubic:review-summary:end -->"))
+                        or (.body | test("^\\*\\*(No issues found|[1-9][0-9]* issues? found|[1-9][0-9]* existing issues? remain)"))))))
                 or (.login == $devin and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"
                     or (.state == "COMMENTED" and (.body | test("(?m)^## ✅ Devin Review: No Issues Found|^\\*\\*Devin Review\\*\\* found [0-9]+ (new )?potential issues?\\."))))))))' \
     <<< "${said}" > /dev/null; then
@@ -112,7 +117,7 @@ acknowledge() {
 
 # The first fallback request for this head is terminal, even if the configuration changes
 # or an older version of the action already requested a fallback. Never roll random again.
-for command in '/devin review' '@sourcery-ai review' '@coderabbitai review'; do
+for command in '/devin review' '@sourcery-ai review' '@coderabbitai review' '@cubic-dev-ai review'; do
   if [[ -n "$(requested_at "${command}")" ]]; then
     echo "A fallback reviewer was already requested for ${sha}."
     exit 0
@@ -125,12 +130,13 @@ refusal="$(refusal_after "${codex}" '^You have reached your Codex usage limits' 
 [[ -n "${refusal}" ]] || exit 0
 
 if [[ "${fallback_reviewer}" == random ]]; then
-  fallback_reviewer="$(shuf -n 1 -e devin sourcery coderabbit)"
+  fallback_reviewer="$(shuf -n 1 -e devin sourcery coderabbit cubic)"
 fi
 case "${fallback_reviewer}" in
   devin) command='/devin review' ;;
   sourcery) command='@sourcery-ai review' ;;
   coderabbit) command='@coderabbitai review' ;;
+  cubic) command='@cubic-dev-ai review this PR' ;;
 esac
 
 # Request before acknowledging: a failed request can be retried on another delivery.

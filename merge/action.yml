@@ -35,7 +35,7 @@ inputs:
     description: >-
       Logins of the other reviewers whose approval of the head merges it too (space separated)
     required: false
-    default: 'devin-ai-integration[bot] sourcery-ai[bot] coderabbitai[bot]'
+    default: 'devin-ai-integration[bot] sourcery-ai[bot] coderabbitai[bot] cubic-dev-ai[bot]'
   ignore-check:
     description: Name of the check of the job which relays an approval, which is not waited for
     required: false
