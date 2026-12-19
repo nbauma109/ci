@@ -77,7 +77,8 @@ done <<< "${verdicts}"
 
 # The approval of a fallback reviewer counts too: its last verdict, if it is about this head.
 # Sourcery sometimes only comments that the changes look great, without approving: that counts, but
-# not when its assessment holds the approval back.
+# not when its assessment holds the approval back. A clean Devin Review summary also counts,
+# but a later findings summary cancels it. A generic successful Devin status is not a verdict.
 praise="Hey - I've reviewed your changes and they look great!"
 for approver in ${APPROVERS}; do
   approval="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
@@ -85,10 +86,14 @@ for approver in ${APPROVERS}; do
       'def summary: (.body // "") | split("<details>")[0] // "" | split("<!--")[0] // "";
       def praised: .user.login == "sourcery-ai[bot]" and (summary | startswith($praise))
           and ((summary | contains("Sourcery assessment") | not) or (summary | contains("**Approved.**")));
+      def devin_summary: .user.login == "devin-ai-integration[bot]" and .state == "COMMENTED"
+          and ((.body // "") | test("(?m)^## ✅ Devin Review: No Issues Found|^\\*\\*Devin Review\\*\\* found [0-9]+ (new )?potential issues?\\."));
+      def devin_clean: devin_summary and ((.body // "") | startswith("## ✅ Devin Review: No Issues Found"))
+          and ((.body // "") | contains("Devin Review analyzed this PR and found no bugs or issues to report."));
       [.[] | select(.user.login == $login
           and ((.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))
-              or ((.body // "") | startswith("Hey - "))))]
-          | last | select((.state == "APPROVED" or praised) and .commit_id == $sha) | .node_id')"
+              or ((.body // "") | startswith("Hey - ")) or devin_summary))]
+          | last | select((.state == "APPROVED" or praised or devin_clean) and .commit_id == $sha) | .node_id')"
   if [[ -n "${approval}" ]]; then
     clean=true
     act gh api graphql --silent -F subject="${approval}" \
@@ -106,7 +111,7 @@ for attempt in $(seq 1 "${ATTEMPTS:-18}"); do
   results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
       --jq '.check_runs[] | select(.name != env.IGNORE_CHECK)
           | [.name, .status, .conclusion // "none", .app.slug] | @tsv')"
-  awk -F '\t' '$2 != "completed" && $4 ~ /^(sourcery-ai|coderabbitai)$/ { found = 1 } END { exit !found }' \
+  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai)$/ { found = 1 } END { exit !found }' \
       <<< "${results}" || break
   [[ "${attempt}" == "${ATTEMPTS:-18}" ]] || sleep "${DELAY:-10}"
 done

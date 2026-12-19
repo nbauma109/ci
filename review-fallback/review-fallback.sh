@@ -7,6 +7,7 @@
 set -euo pipefail
 
 codex='chatgpt-codex-connector[bot]'
+devin='devin-ai-integration[bot]'
 sourcery='sourcery-ai[bot]'
 coderabbit='coderabbitai[bot]'
 
@@ -33,6 +34,7 @@ if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" \
   exit 0
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
+[[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid pull request head."; exit 1; }
 
 # Everything said on the pull request, in comments and in reviews, oldest first.
 said="$( {
@@ -46,16 +48,18 @@ said="$( {
 # Once the head has been reviewed, no other reviewer is asked, even though an earlier usage limit
 # answer or refusal about the same head is still in the conversation.  A review of the head is a Codex
 # receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or a review
-# summary of Sourcery.
+# summary of Sourcery or Devin (including findings).
 if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
-    --arg coderabbit "${coderabbit}" \
+    --arg coderabbit "${coderabbit}" --arg devin "${devin}" \
     'any(.[];
         (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
             and ((.body | capture("Reviewed commit:\\*\\* `(?<commit>[0-9a-f]{7,40})`") | .commit) as $commit
                 | $sha | startswith($commit)))
         or (.commit == $sha
             and (((.login == $sourcery or .login == $coderabbit) and .state == "APPROVED")
-                or (.login == $sourcery and (.body | startswith("Hey - "))))))' \
+                or (.login == $sourcery and (.body | startswith("Hey - ")))
+                or (.login == $devin and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"
+                    or (.state == "COMMENTED" and (.body | test("(?m)^## ✅ Devin Review: No Issues Found|^\\*\\*Devin Review\\*\\* found [0-9]+ (new )?potential issues?\\."))))))))' \
     <<< "${said}" > /dev/null; then
   echo "${sha} has been reviewed: no other reviewer is asked."
   exit 0
@@ -87,8 +91,8 @@ refusal_after() {
       echo "${node}"
       return
     fi
-  done <<< "$(jq -r --arg login "${login}" --arg pattern "${pattern}" --arg after "${after}" \
-      '.[] | select(.login == $login and .at >= $after and (.body | test($pattern))) | .node' <<< "${said}")"
+  done <<< "$(jq -r --arg login "${login}" --arg pattern "${pattern}" --arg after "${after}" --arg sha "${sha}" \
+      '.[] | select(.login == $login and .at >= $after and (.commit == null or .commit == $sha) and (.body | test($pattern))) | .node' <<< "${said}")"
 }
 
 # Gives a refusal a thumbs up.  A refusal made by a check alone has nothing to react to.
@@ -127,24 +131,45 @@ hand_over() {
   acknowledge "${refusal}"
 }
 
+# Only the furthest requested reviewer for this head can hand it over. This also lets an
+# existing Sourcery/CodeRabbit request from before the Devin rollout finish without restarting.
 codex_asked="$(requested_at '@codex review')"
-if [[ -n "${codex_asked}" ]]; then
-  refusal="$(refusal_after "${codex}" '^You have reached your Codex usage limits' "${codex_asked}")"
-  [[ -z "${refusal}" ]] || hand_over "${refusal}" '@sourcery-ai review'
-fi
-
-# Whatever Sourcery says it is sorry for (a limit, too large a diff), it has not reviewed.  At its
-# limit it may say so in its check only.  A check skipped for want of a label is not a refusal.
+devin_asked="$(requested_at '/devin review')"
 sourcery_asked="$(requested_at '@sourcery-ai review')"
-if [[ -n "${sourcery_asked}" ]]; then
-  refusal="$(refusal_after "${sourcery}" '^Sorry' "${sourcery_asked}")"
-  if [[ -n "${refusal}" ]] || check_refused 'Sourcery review' 'reached its review limit' "${sourcery_asked}"; then
-    hand_over "${refusal}" '@coderabbitai review'
+coderabbit_asked="$(requested_at '@coderabbitai review')"
+if [[ -z "${coderabbit_asked}" ]]; then
+  if [[ -n "${sourcery_asked}" ]]; then
+    # A missing review label is not a refusal.
+    refusal="$(refusal_after "${sourcery}" '^Sorry' "${sourcery_asked}")"
+    if [[ -n "${refusal}" ]] || check_refused 'Sourcery review' 'reached its review limit' "${sourcery_asked}"; then
+      hand_over "${refusal}" '@coderabbitai review'
+    fi
+  elif [[ -n "${devin_asked}" ]]; then
+    # Only an explicit refusal qualifies, not a finding, pending status or silence.
+    # The GitHub app posts a commit status named Devin Review; only its own status counts.
+    devin_limit='(?i)^(?:#{1,6} )?(?:Devin Review[: ]+)?(?:Sorry[,! ]*)?(?:(?:you have|you have already|Devin has|we have) reached (?:your|the|its) [^.!\n]*limit|(?:review |usage |spending |rate )?limit (?:reached|exceeded)|quota exceeded|out of credits|insufficient (?:credits|quota)|(?:cannot|could not|unable to|failed to) (?:start|run|perform|complete) (?:a |the )?review)'
+    refusal="$(refusal_after "${devin}" "${devin_limit}" "${devin_asked}")"
+    devin_status="$(gh api "repos/${REPOSITORY}/commits/${sha}/status")"
+    if jq -e --arg devin "${devin}" --arg after "${devin_asked}" \
+        'any(.statuses[]; .context == "Devin Review" and .creator.login == $devin
+            and .updated_at >= $after and .state == "success")' <<< "${devin_status}" > /dev/null; then
+      echo "Devin completed its review of ${sha}: no other reviewer is asked."
+      exit 0
+    fi
+    limited_status="$(jq -r --arg devin "${devin}" --arg after "${devin_asked}" --arg pattern "${devin_limit}" \
+        '.statuses[] | select(.context == "Devin Review" and .creator.login == $devin
+            and .updated_at >= $after and (.state == "error" or .state == "failure")
+            and ((.description // "") | test($pattern))) | .id' <<< "${devin_status}")"
+    if [[ -n "${refusal}" || -n "${limited_status}" ]]; then
+      hand_over "${refusal}" '@sourcery-ai review'
+    fi
+  elif [[ -n "${codex_asked}" ]]; then
+    refusal="$(refusal_after "${codex}" '^You have reached your Codex usage limits' "${codex_asked}")"
+    [[ -z "${refusal}" ]] || hand_over "${refusal}" '/devin review'
   fi
 fi
 
 # CodeRabbit is the last one: when it is limited too, say so once.
-coderabbit_asked="$(requested_at '@coderabbitai review')"
 if [[ -n "${coderabbit_asked}" ]]; then
   refusal="$(refusal_after "${coderabbit}" 'Review limit reached|Rate Limit Exceeded' "${coderabbit_asked}")"
   limited_status="$(gh api "repos/${REPOSITORY}/commits/${sha}/status" \
@@ -157,7 +182,7 @@ if [[ -n "${coderabbit_asked}" ]]; then
       echo "It was already said that no reviewer is left for ${sha}."
     else
       act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-          -f body="No reviewer could review ${sha}: Codex, Sourcery and CodeRabbit are at their limits. Ask one of them again later.
+          -f body="No reviewer could review ${sha}: Codex, Devin, Sourcery and CodeRabbit were tried. Ask one of them again later.
 
 ${notice}"
     fi

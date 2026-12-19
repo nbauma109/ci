@@ -1,7 +1,7 @@
 name: Fall back to another reviewer
 description: >-
-  Asks Sourcery to review a pull request when Codex has reached its usage limit, and CodeRabbit
-  when Sourcery cannot review it either.
+  Asks Devin Review when Codex reaches its usage limit, then Sourcery and CodeRabbit
+  when the previous reviewer cannot review the pull request.
 inputs:
   pull-request:
     description: Number of the pull request
