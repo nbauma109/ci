@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-# Hands a pull request to the next reviewer when one cannot review its head, for the action of this
-# directory (see its README).
+# Requests one fallback reviewer when Codex cannot review the head (see the README).
 #
-# The environment holds GH_TOKEN, REQUEST_TOKEN, OWNER, REPOSITORY, PULL_REQUEST and DRY_RUN.  No
+# The environment holds GH_TOKEN, REQUEST_TOKEN, OWNER, REPOSITORY, PULL_REQUEST, FALLBACK_REVIEWER and DRY_RUN.  No
 # code of the pull request is checked out or run.
 set -euo pipefail
 
 codex='chatgpt-codex-connector[bot]'
+devin='devin-ai-integration[bot]'
 sourcery='sourcery-ai[bot]'
 coderabbit='coderabbitai[bot]'
+cubic='cubic-dev-ai[bot]'
+
+# The default also applies when the script is invoked directly.
+fallback_reviewer="${FALLBACK_REVIEWER-devin}"
+case "${fallback_reviewer}" in
+  devin|sourcery|coderabbit|cubic|random) ;;
+  *) echo "::error::fallback-reviewer must be devin, sourcery, coderabbit, cubic or random."; exit 1 ;;
+esac
 
 # Runs a command which changes something, or only tells that it would.
 act() {
@@ -33,6 +41,7 @@ if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" \
   exit 0
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
+[[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid pull request head."; exit 1; }
 
 # Everything said on the pull request, in comments and in reviews, oldest first.
 said="$( {
@@ -46,16 +55,22 @@ said="$( {
 # Once the head has been reviewed, no other reviewer is asked, even though an earlier usage limit
 # answer or refusal about the same head is still in the conversation.  A review of the head is a Codex
 # receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or a review
-# summary of Sourcery.
+# summary of Sourcery, Devin or cubic (including findings).
 if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
-    --arg coderabbit "${coderabbit}" \
+    --arg coderabbit "${coderabbit}" --arg devin "${devin}" --arg cubic "${cubic}" \
     'any(.[];
         (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
             and ((.body | capture("Reviewed commit:\\*\\* `(?<commit>[0-9a-f]{7,40})`") | .commit) as $commit
                 | $sha | startswith($commit)))
         or (.commit == $sha
             and (((.login == $sourcery or .login == $coderabbit) and .state == "APPROVED")
-                or (.login == $sourcery and (.body | startswith("Hey - "))))))' \
+                or (.login == $sourcery and (.body | startswith("Hey - ")))
+                or (.login == $cubic and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"
+                    or (.state == "COMMENTED" and ((.body | contains("<!-- cubic:review-summary:start -->")
+                        and contains("<!-- cubic:review-summary:end -->"))
+                        or (.body | test("^\\*\\*(No issues found|[1-9][0-9]* issues? found|[1-9][0-9]* existing issues? remain)"))))))
+                or (.login == $devin and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"
+                    or (.state == "COMMENTED" and (.body | test("(?m)^## ✅ Devin Review: No Issues Found|^\\*\\*Devin Review\\*\\* found [0-9]+ (new )?potential issues?\\."))))))))' \
     <<< "${said}" > /dev/null; then
   echo "${sha} has been reviewed: no other reviewer is asked."
   exit 0
@@ -87,11 +102,11 @@ refusal_after() {
       echo "${node}"
       return
     fi
-  done <<< "$(jq -r --arg login "${login}" --arg pattern "${pattern}" --arg after "${after}" \
-      '.[] | select(.login == $login and .at >= $after and (.body | test($pattern))) | .node' <<< "${said}")"
+  done <<< "$(jq -r --arg login "${login}" --arg pattern "${pattern}" --arg after "${after}" --arg sha "${sha}" \
+      '.[] | select(.login == $login and .at >= $after and (.commit == null or .commit == $sha) and (.body | test($pattern))) | .node' <<< "${said}")"
 }
 
-# Gives a refusal a thumbs up.  A refusal made by a check alone has nothing to react to.
+# Gives the Codex refusal a thumbs up.
 acknowledge() {
   local subject="$1"
   [[ -n "${subject}" ]] || return 0
@@ -100,66 +115,34 @@ acknowledge() {
       || echo "::warning::Could not acknowledge the refusal."
 }
 
-# Whether the check of this name on the head, completed after a time, says in its title or in what
-# its summary shows that it did not review.
-check_refused() {
-  local found
-  found="$(NAME="$1" PATTERN="$2" AFTER="$3" gh api --paginate \
-      "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
-      --jq '.check_runs[] | select(.name == env.NAME and .status == "completed" and .completed_at >= env.AFTER)
-          | select((.output.title // "") + " " + ((.output.summary // "") | split("<!--")[0] // "")
-              | test(env.PATTERN)) | .id')"
-  [[ -n "${found}" ]]
-}
-
-# Acknowledges a refusal, then asks the next reviewer, once for each head.
-hand_over() {
-  local refusal="$1" command="$2"
+# The first fallback request for this head is terminal, even if the configuration changes
+# or an older version of the action already requested a fallback. Never roll random again.
+for command in '/devin review' '@sourcery-ai review' '@coderabbitai review' '@cubic-dev-ai review'; do
   if [[ -n "$(requested_at "${command}")" ]]; then
-    echo "${command} was already requested for ${sha}."
-  else
-    GH_TOKEN="${REQUEST_TOKEN}" act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-        -f body="${command}
-
-<!-- review-fallback ${sha} -->"
+    echo "A fallback reviewer was already requested for ${sha}."
+    exit 0
   fi
-  # The thumbs up says that the refusal has been dealt with, so it comes after the request.
-  acknowledge "${refusal}"
-}
+done
 
 codex_asked="$(requested_at '@codex review')"
-if [[ -n "${codex_asked}" ]]; then
-  refusal="$(refusal_after "${codex}" '^You have reached your Codex usage limits' "${codex_asked}")"
-  [[ -z "${refusal}" ]] || hand_over "${refusal}" '@sourcery-ai review'
-fi
+[[ -n "${codex_asked}" ]] || exit 0
+refusal="$(refusal_after "${codex}" '^You have reached your Codex usage limits' "${codex_asked}")"
+[[ -n "${refusal}" ]] || exit 0
 
-# Whatever Sourcery says it is sorry for (a limit, too large a diff), it has not reviewed.  At its
-# limit it may say so in its check only.  A check skipped for want of a label is not a refusal.
-sourcery_asked="$(requested_at '@sourcery-ai review')"
-if [[ -n "${sourcery_asked}" ]]; then
-  refusal="$(refusal_after "${sourcery}" '^Sorry' "${sourcery_asked}")"
-  if [[ -n "${refusal}" ]] || check_refused 'Sourcery review' 'reached its review limit' "${sourcery_asked}"; then
-    hand_over "${refusal}" '@coderabbitai review'
-  fi
+if [[ "${fallback_reviewer}" == random ]]; then
+  fallback_reviewer="$(shuf -n 1 -e devin sourcery coderabbit cubic)"
 fi
+case "${fallback_reviewer}" in
+  devin) command='/devin review' ;;
+  sourcery) command='@sourcery-ai review' ;;
+  coderabbit) command='@coderabbitai review' ;;
+  cubic) command='@cubic-dev-ai review this PR' ;;
+  *) echo "::error::Unexpected fallback reviewer: ${fallback_reviewer}."; exit 1 ;;
+esac
 
-# CodeRabbit is the last one: when it is limited too, say so once.
-coderabbit_asked="$(requested_at '@coderabbitai review')"
-if [[ -n "${coderabbit_asked}" ]]; then
-  refusal="$(refusal_after "${coderabbit}" 'Review limit reached|Rate Limit Exceeded' "${coderabbit_asked}")"
-  limited_status="$(gh api "repos/${REPOSITORY}/commits/${sha}/status" \
-      --jq '.statuses[] | select(.context == "CodeRabbit" and .description == "Review rate limited") | .id')"
-  if [[ -n "${refusal}" || -n "${limited_status}" ]] \
-      || check_refused 'CodeRabbit' 'Review rate limited' "${coderabbit_asked}"; then
-    acknowledge "${refusal}"
-    notice="<!-- review-fallback exhausted ${sha} -->"
-    if jq --exit-status --arg notice "${notice}" 'any(.[]; .body | contains($notice))' <<< "${said}" > /dev/null; then
-      echo "It was already said that no reviewer is left for ${sha}."
-    else
-      act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
-          -f body="No reviewer could review ${sha}: Codex, Sourcery and CodeRabbit are at their limits. Ask one of them again later.
+# Request before acknowledging: a failed request can be retried on another delivery.
+GH_TOKEN="${REQUEST_TOKEN}" act gh api "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments" --silent \
+    -f body="${command}
 
-${notice}"
-    fi
-  fi
-fi
+<!-- review-fallback ${sha} -->"
+acknowledge "${refusal}"
