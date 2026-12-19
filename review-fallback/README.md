@@ -49,10 +49,11 @@ existing checks and merge conditions are unchanged.
   reviews.
 - For cubic, install the [cubic GitHub App](https://github.com/apps/cubic-dev-ai).
   In cubic project Settings → AI review, select the repository (or All repositories) and
-  turn off AI reviews. Manual requests still work, without a `cubic.yaml`. See the
-  [AI review settings](https://docs.cubic.dev/ai-review/ai-review-settings#faq).
-  Disable independently triggered features such as auto-fix if enabled. PR description
-  generation is a separate setting; turn it off if you do not want automatic PR edits.
+  turn off AI reviews, or commit the root [`cubic.yaml`](../cubic.yaml) used by this repository.
+  The file disables automatic reviews (including incremental and draft reviews), automatic
+  PR descriptions and auto-fix; manual reviews still work. cubic only reads configuration
+  from the default branch. See the [configuration reference](https://docs.cubic.dev/configure/cubic-yaml)
+  and [AI review settings](https://docs.cubic.dev/ai-review/ai-review-settings#faq).
   Public-repository reviews are subject to cubic's
   [usage limits and safeguards](https://docs.cubic.dev/account/ai-review-usage).
 - Use the existing owner `request-token` (for example `secrets.PAT_TOKEN`) for the commands.
