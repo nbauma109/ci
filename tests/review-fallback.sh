@@ -335,13 +335,23 @@ for login in "$qodo" "$greptile"; do
   if [[ "$login" == "$qodo" ]]; then bad="${summary/Great, no issues found!/Issues found}"; else bad="${summary/5\/5/4\/5}"; fi
   given "$(comment "$login" "$summary" 3; comment "$login" "$bad" 4)" ''
   ! merged || fail 'later nonclean comment cancels prior clean comment'
+  # Edits to an older comment can supersede a newer comment; creation order is insufficient.
+  given "$(comment "$login" "$bad" 2 | jq -c '.updated_at = "2026-01-01T00:05:00Z"'; comment "$login" "$summary" 3)" ''
+  ! merged || fail 'edited older negative comment cancels newer clean comment'
+  given "$(comment "$login" "$summary" 2 | jq -c '.updated_at = "2026-01-01T00:05:00Z"'; comment "$login" "$bad" 3)" ''
+  merged || fail 'edited older clean comment supersedes newer negative comment'
 done
 
 # Kai submits real review metadata; a status or a score outside a trusted review is not sufficient.
-kai_clean='### Kai review · 🟢 Ready to merge (10/10)'
+kai_clean='<!-- kai-review -->
+## <a href="https://atlas.kaicontext.com/nbauma109/ci/pulls/23/re-review"><picture><source media="(prefers-color-scheme: dark)" srcset="https://atlas.kaicontext.com/badges/re-review-dark.svg?v=1"><img alt="Re-review" src="https://atlas.kaicontext.com/badges/re-review.svg?v=1" height="32" align="right"></picture></a><a href="https://atlas.kaicontext.com/nbauma109/ci/findings/rc-fb04fe051a84f5aa"><picture><source media="(prefers-color-scheme: dark)" srcset="https://atlas.kaicontext.com/badges/view-in-kai-dark.svg?v=1"><img alt="View in Kai" src="https://atlas.kaicontext.com/badges/view-in-kai.svg?v=1" height="32" align="right"></picture></a>Kai review · <picture><source media="(prefers-color-scheme: dark)" srcset="https://atlas.kaicontext.com/badges/status-ready-dark.svg?v=1"><img alt="" src="https://atlas.kaicontext.com/badges/status-ready.svg?v=1" height="26" align="absmiddle"></picture> Ready to merge (10/10)'
 given '' "$(review "$kai" COMMENTED "$SHA" "$kai_clean")"
 merged || fail 'Kai clean review merges'
-given '' "$(review "$kai" COMMENTED "$SHA" "$kai_clean"; review "$kai" COMMENTED "$SHA" '### Kai review · Small fixes first (6/10)')"
+given '' "$(review "$kai" COMMENTED "$SHA" "${kai_clean/Ready to merge (10\/10)/Small fixes first (6\/10)}"$'\n### Kai review · Ready to merge (10/10)')"
+! merged || fail 'quoted positive Kai verdict does not override negative heading'
+given '' "$(review "$kai" COMMENTED "$SHA" "${kai_clean#*$'\n'}")"
+! merged || fail 'unmarked Kai comment cannot merge'
+given '' "$(review "$kai" COMMENTED "$SHA" "$kai_clean"; review "$kai" COMMENTED "$SHA" "${kai_clean/Ready to merge (10\/10)/Small fixes first (6\/10)}")"
 ! merged || fail 'Kai later findings cancel approval'
 given '' "$(review "$kai" COMMENTED ffff "$kai_clean")"
 ! merged || fail 'Kai stale clean review does not merge'
