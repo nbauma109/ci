@@ -9,7 +9,10 @@ fallback reviewer for the current head, then gives the Codex refusal a thumbs up
 | `sourcery` | `@sourcery-ai review` |
 | `coderabbit` | `@coderabbitai review` |
 | `cubic` | `@cubic-dev-ai review this PR` |
-| `random` | One of the four above, chosen uniformly at the first fallback request |
+| `kai` | `@kaicontext review` |
+| `qodo` | `/qodo-review` |
+| `greptile` | `@greptileai` |
+| `random` | One of the seven above, chosen uniformly for each eligible head |
 
 For example:
 
@@ -21,13 +24,14 @@ For example:
     fallback-reviewer: random
 ```
 
-Install every reviewer eligible for your configuration (all four for `random`) and disable
+Install every reviewer eligible for your configuration (all seven for `random`) and disable
 their automatic reviews. Random does not discover which apps are installed or available.
 
 The request carries an invisible marker with the current head SHA. Once any fallback has
 been requested for that SHA, subsequent events do not request another reviewer, even after
 a refusal or a change in configuration. A new head is eligible again after a new Codex
-request and refusal. Existing fallback requests from older versions count as well.
+request and refusal. Random draws afresh for that head (the previous reviewer is not sticky,
+although the same reviewer may be drawn by chance). Existing fallback requests from older versions count as well.
 
 There is no automatic timeout, second fallback, or automated exhaustion comment. If the
 chosen reviewer refuses or is silent, inspect the PR and request another review manually
@@ -56,14 +60,32 @@ existing checks and merge conditions are unchanged.
   and [AI review settings](https://docs.cubic.dev/ai-review/ai-review-settings#faq).
   Public-repository reviews are subject to cubic's
   [usage limits and safeguards](https://docs.cubic.dev/account/ai-review-usage).
+- For Kai, install [KaiContext](https://github.com/apps/kaicontext) and use the root
+  `.kai-review.yaml` to disable generated descriptions while retaining findings. In each repository's
+  Kai settings, set **Automatic reviews → When to review → Only when asked**; leave
+  **Kai must review before merge** off. See [review depth](https://docs.kaicontext.com/help/reviews/review-depth.html).
+- For Qodo, install the [OSS app](https://github.com/apps/qodo-free-for-open-source-projects).
+  Commit `.pr_agent.toml`, which disables automatic review, summaries, risk assessment and images.
+  In the [portal](https://docs.qodo.ai/configuration/workflow), confirm both triggers are **Manual only**
+  and merge risk and automatic remediation are off. Under [Display](https://docs.qodo.ai/configuration/display),
+  turn off tip of the day, comment footer, images, in-progress and persistent update notifications;
+  retain inline findings and the actual verdict with its commit marker.
+- For Greptile, install [Greptile Apps](https://github.com/marketplace/greptile-apps) and confirm OSS
+  approval or free allowance. Commit `.greptile/config.json`; in Settings → Code Review set
+  automatic reviews to Never and disable PR description updates and Image badges. Keep the
+  confidence score, findings and *textual* last-reviewed-commit footer (needed for the exact SHA).
+  See [config reference](https://www.greptile.com/docs/code-review/greptile-config-reference).
 - Use the existing owner `request-token` (for example `secrets.PAT_TOKEN`) for the commands.
-  No additional API secret is required for these four GitHub apps.
+  No additional API secret is required for these GitHub apps.
 - Include the selected bot's review/comment events in the caller's review relay/merge
-  workflow: `devin-ai-integration[bot]`, `sourcery-ai[bot]`, `coderabbitai[bot]`, or `cubic-dev-ai[bot]`.
+  workflow: `devin-ai-integration[bot]`, `sourcery-ai[bot]`, `coderabbitai[bot]`, `cubic-dev-ai[bot]`, `kaicontext[bot]`, `qodo-free-for-open-source-projects[bot]`,
+  `qodo-merge-pro[bot]` or `greptile-apps[bot]`.
   For cubic, include submitted PR reviews; it publishes a GitHub comment review even
   when no issues are found.
   For Devin, include the `status` event for the `Devin Review` context so merge readiness can
-  be rechecked once the status completes. Retain check/status support for the other bots.
+  be rechecked once the status completes. Relay submitted reviews and created/edited verdict comments from the new bots, plus their
+  completed checks; relay Kai commit status context `kai/review` as well. Retain check/status
+  support for the other bots.
   A supported clean review or native approval is required; passing checks alone are not sufficient.
 - Keep the per-PR concurrency group with `cancel-in-progress: false`, and the existing
   read/write permissions for the review relay, so simultaneous deliveries do not duplicate
