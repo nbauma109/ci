@@ -67,6 +67,12 @@ codex_limit="$(comment owner "@codex review this commit $SHA" 1; comment "$codex
 ask_rabbit='@coderabbitai review'
 ask_cubic='@cubic-dev-ai review this PR'
 cubic='cubic-dev-ai[bot]'
+ask_kai='@kaicontext review'
+ask_qodo='/qodo-review'
+ask_greptile='@greptileai'
+kai='kaicontext[bot]'
+qodo='qodo-free-for-open-source-projects[bot]'
+greptile='greptile-apps[bot]'
 no_request() {
   local reason="$1"
   ! grep -q 'comments --silent' "$LOG" || fail "$reason"
@@ -86,6 +92,9 @@ expected_command() {
     sourcery) echo "$ask_sourcery" ;;
     coderabbit) echo "$ask_rabbit" ;;
     cubic) echo "$ask_cubic" ;;
+    kai) echo "$ask_kai" ;;
+    qodo) echo "$ask_qodo" ;;
+    greptile) echo "$ask_greptile" ;;
     *) fail "unexpected test reviewer: $choice" ;;
   esac
 }
@@ -95,7 +104,7 @@ given "$codex_limit" ''
 fallback
 only_request "$ask_devin"
 
-for choice in devin sourcery coderabbit cubic; do
+for choice in devin sourcery coderabbit cubic kai qodo greptile; do
   expected="$(expected_command "$choice")"
   given "$codex_limit" ''
   FALLBACK_REVIEWER="$choice" fallback
@@ -105,12 +114,12 @@ done
 # Stub the random selection, validating its complete pool, to cover every possible outcome.
 cat > "$tmp/bin/shuf" <<'MOCK'
 #!/usr/bin/env bash
-[[ "$*" == '-n 1 -e devin sourcery coderabbit cubic' ]] || exit 1
+[[ "$*" == '-n 1 -e devin sourcery coderabbit cubic kai qodo greptile' ]] || exit 1
 echo shuf >> "$LOG"
 echo "$RANDOM_PICK"
 MOCK
 chmod +x "$tmp/bin/shuf"
-for choice in devin sourcery coderabbit cubic; do
+for choice in devin sourcery coderabbit cubic kai qodo greptile; do
   expected="$(expected_command "$choice")"
   given "$codex_limit" ''
   RANDOM_PICK="$choice" FALLBACK_REVIEWER=random fallback
@@ -118,7 +127,7 @@ for choice in devin sourcery coderabbit cubic; do
   grep -qx shuf "$LOG" || fail 'random selects from the pool'
 
   # A previous fallback request is terminal under all settings, regardless of its response.
-  for setting in devin sourcery coderabbit cubic random; do
+  for setting in devin sourcery coderabbit cubic kai qodo greptile random; do
     given "$(printf '%s\n' "$codex_limit"; comment owner "$expected $SHA" 3
              comment "$devin" 'Devin Review: Rate limit exceeded' 4
              comment "$sourcery" 'Sorry, review limit reached' 4
@@ -226,8 +235,13 @@ given "$codex_limit" "$(review "$cubic" APPROVED "$SHA")"
 fallback
 no_request 'native cubic approval stops fallback'
 
+# An older head's fallback does not stick to a PR in random mode.
+given "$(printf '%s\n' "$codex_limit"; comment owner "$ask_kai ffffffffffffffffffffffffffffffffffffffff" 3)" ''
+RANDOM_PICK=qodo FALLBACK_REVIEWER=random fallback
+only_request "$ask_qodo"
+
 export DEFAULT_BRANCH=main REVIEWER="$codex" RECEIPT_MARKER=receipt CLEAN_TEXT=clean \
-    APPROVERS="$devin $sourcery $coderabbit $cubic" IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
+    APPROVERS="$devin $sourcery $coderabbit $cubic $kai $qodo $greptile" IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
     HOLD_LABEL=hold MERGE_METHOD=squash START_WORKFLOWS='' DELETE_BRANCH=false WORKFLOWS_TOKEN='' \
     GITHUB_OUTPUT="$tmp/output" ATTEMPTS=2 DELAY=0 AUTO_MERGE=true
 echo '{"check_runs":[{"name":"flow","status":"completed","conclusion":"success","app":{"slug":"actions"}},
@@ -296,6 +310,43 @@ jq '.check_runs += [{name:"cubic",status:"in_progress",conclusion:null,app:{slug
 mv "$tmp/checks.pending" "$tmp/checks"
 ! merged || fail 'pending cubic check blocks clean cubic review'
 mv "$tmp/checks.original" "$tmp/checks"
+
+# Qodo and Greptile summaries are conversation comments carrying exact commit links.
+# Qodo: JabRef/jabref#17580; Greptile: remnawave/panel#555 (public examples).
+qodo_clean=$'<h3>Code Review by Qodo</h3>\n<h3>Great, no issues found!</h3>\nQodo reviewed your code and found no material issues that require review'
+qodo_clean="$qodo_clean"$'\n'"<!-- https://github.com/$REPOSITORY/commit/$SHA -->"
+greptile_clean=$'<!-- greptile_summary -->\n<h2>Confidence Score: 5/5</h2>\n<!-- greptile_confidence_score:5 -->'
+greptile_clean="$greptile_clean"$'\n'"<sub>Last reviewed commit: [head](https://github.com/$REPOSITORY/commit/$SHA)</sub>"
+for login in "$qodo" "$greptile"; do
+  if [[ "$login" == "$qodo" ]]; then summary="$qodo_clean"; else summary="$greptile_clean"; fi
+  given '' ''
+  ! merged || fail 'no clean review never merges'
+  given "$(comment "$login" "$summary" 3)" ''
+  merged || fail "clean $login comment merges"
+  given "$(comment "$login" "$summary" 3)" "$(review "$login" CHANGES_REQUESTED "$SHA")"
+  ! merged || fail 'native request for changes vetoes clean comment'
+  given "$(comment "$login" "${summary/$SHA/ffffffffffffffffffffffffffffffffffffffff}" 3)" ''
+  ! merged || fail 'stale comment cannot merge'
+  given "$(comment someone "$summary" 3)" ''
+  ! merged || fail 'untrusted comment cannot merge'
+  given "$(printf '%s\n' "$codex_limit"; comment "$login" "$summary" 3)" ''
+  fallback
+  no_request 'already reviewed comment stops fallback'
+  if [[ "$login" == "$qodo" ]]; then bad="${summary/Great, no issues found!/Issues found}"; else bad="${summary/5\/5/4\/5}"; fi
+  given "$(comment "$login" "$summary" 3; comment "$login" "$bad" 4)" ''
+  ! merged || fail 'later nonclean comment cancels prior clean comment'
+done
+
+# Kai submits real review metadata; a status or a score outside a trusted review is not sufficient.
+kai_clean='### Kai review · 🟢 Ready to merge (10/10)'
+given '' "$(review "$kai" COMMENTED "$SHA" "$kai_clean")"
+merged || fail 'Kai clean review merges'
+given '' "$(review "$kai" COMMENTED "$SHA" "$kai_clean"; review "$kai" COMMENTED "$SHA" '### Kai review · Small fixes first (6/10)')"
+! merged || fail 'Kai later findings cancel approval'
+given '' "$(review "$kai" COMMENTED ffff "$kai_clean")"
+! merged || fail 'Kai stale clean review does not merge'
+given "$(comment "$kai" "$kai_clean" 3)" ''
+! merged || fail 'Kai unbound comment is not a verdict'
 
 given '' "$(review "$sourcery" APPROVED "$SHA")"   # no text at all: the state is the approval
 merged || fail 'an approval of the head merges'
