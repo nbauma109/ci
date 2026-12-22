@@ -22,4 +22,8 @@ def new_comment_clean($login):
         and test("(?m)^(<h2>Confidence Score: 5/5([<]|$)|## Confidence Score: 5/5[[:space:]]*$|### Confidence Score: 5/5[[:space:]]*$)")
     else false end;
 def kai_clean:
-    test("(?m)^#{1,6} Kai review · (🟢 )?Ready to merge \\((10/10|5/5)\\)[[:space:]]*$");
+    # Kai posts a marked native review with HTML badge links in the first heading.
+    # Inspect only that heading; later prose or quoted verdicts cannot approve.
+    startswith("<!-- kai-review -->\n") and
+        (split("\n") | .[1] // "" | gsub("<[^>]*>"; "") |
+            test("^#{1,6} Kai review ·[[:space:]]+Ready to merge \\(10/10\\)[[:space:]]*$"));
