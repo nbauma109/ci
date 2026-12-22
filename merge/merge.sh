@@ -80,10 +80,12 @@ done <<< "${verdicts}"
 # not when its assessment holds the approval back. A clean Devin Review summary also counts,
 # as does a clean cubic summary; later findings cancel them. A successful check alone is not a verdict.
 praise="Hey - I've reviewed your changes and they look great!"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for approver in ${APPROVERS}; do
   approval="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
-      --jq '.[]' | jq -rs --arg login "${approver}" --arg sha "${sha}" --arg praise "${praise}" \
-      'def summary: (.body // "") | split("<details>")[0] // "" | split("<!--")[0] // "";
+      --jq '.[]' | jq -L "${root}" -rs --arg login "${approver}" --arg sha "${sha}" --arg praise "${praise}" \
+      'include "review-verdicts";
+      def summary: (.body // "") | split("<details>")[0] // "" | split("<!--")[0] // "";
       def praised: .user.login == "sourcery-ai[bot]" and (summary | startswith($praise))
           and ((summary | contains("Sourcery assessment") | not) or (summary | contains("**Approved.**")));
       def devin_summary: .user.login == "devin-ai-integration[bot]" and .state == "COMMENTED"
@@ -101,8 +103,30 @@ for approver in ${APPROVERS}; do
             | test("^\\*\\*No issues found\\*\\* across [1-9][0-9]* files?$"));
       [.[] | select(.user.login == $login
           and ((.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED"))
-              or ((.body // "") | startswith("Hey - ")) or devin_summary or cubic_summary))]
-          | last | select((.state == "APPROVED" or praised or devin_clean or cubic_clean) and .commit_id == $sha) | .node_id')"
+              or ((.body // "") | startswith("Hey - ")) or devin_summary or cubic_summary or (.user.login | kai or qodo or greptile) and .state == "COMMENTED"))]
+          | last | select((.state == "APPROVED" or praised or devin_clean or cubic_clean or ((.user.login | kai) and .state == "COMMENTED" and ((.body // "") | kai_clean))) and .commit_id == $sha) | .node_id')"
+  # Qodo and Greptile can publish the verdict as an edited conversation comment.
+  # Only their latest marked result, explicitly bound to this HEAD, can count.
+  case "${approver}" in
+    'qodo-free-for-open-source-projects[bot]'|'qodo-merge-pro[bot]'|'greptile-apps[bot]')
+      comment_approval="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
+          --jq '.[]' | jq -L "${root}" -rs --arg login "${approver}" --arg repo "${REPOSITORY}" --arg sha "${sha}" \
+          'include "review-verdicts";
+           [.[] | select(.user.login == $login and ((.body // "") | new_comment_review($login)))]
+           | sort_by(.updated_at // .created_at) | last
+           | select((.body // "") | new_comment_head($login; $repo; $sha) and new_comment_clean($login))
+           | .node_id // empty')"
+      # A native verdict can be superseded by a newer summary, so for these bots prefer
+      # the explicit, head-bound summary and fail closed if it is absent or non-clean.
+      native_veto="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/reviews?per_page=100" \
+          --jq '.[]' | jq -rs --arg login "${approver}" --arg sha "${sha}" \
+          '[.[] | select(.user.login == $login and .commit_id == $sha and
+              (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
+           | last | select(.state == "CHANGES_REQUESTED" or .state == "DISMISSED") | .node_id // empty')"
+      approval=""
+      [[ -n "${native_veto}" ]] || approval="${comment_approval}"
+      ;;
+  esac
   if [[ -n "${approval}" ]]; then
     clean=true
     act gh api graphql --silent -F subject="${approval}" \
@@ -120,7 +144,7 @@ for attempt in $(seq 1 "${ATTEMPTS:-18}"); do
   results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
       --jq '.check_runs[] | select(.name != env.IGNORE_CHECK)
           | [.name, .status, .conclusion // "none", .app.slug] | @tsv')"
-  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai|cubic-dev-ai)$/ { found = 1 } END { exit !found }' \
+  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai|cubic-dev-ai|kaicontext|qodo-free-for-open-source-projects|qodo-merge-pro|greptile-apps)$/ { found = 1 } END { exit !found }' \
       <<< "${results}" || break
   [[ "${attempt}" == "${ATTEMPTS:-18}" ]] || sleep "${DELAY:-10}"
 done

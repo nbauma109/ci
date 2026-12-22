@@ -13,7 +13,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   fallback-reviewer:
-    description: One fallback reviewer (devin, sourcery, coderabbit, cubic, or random)
+    description: One fallback reviewer (devin, sourcery, coderabbit, cubic, kai, qodo, greptile, or random)
     required: false
     default: devin
   dry-run:

@@ -10,12 +10,13 @@ devin='devin-ai-integration[bot]'
 sourcery='sourcery-ai[bot]'
 coderabbit='coderabbitai[bot]'
 cubic='cubic-dev-ai[bot]'
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # The default also applies when the script is invoked directly.
 fallback_reviewer="${FALLBACK_REVIEWER-devin}"
 case "${fallback_reviewer}" in
-  devin|sourcery|coderabbit|cubic|random) ;;
-  *) echo "::error::fallback-reviewer must be devin, sourcery, coderabbit, cubic or random."; exit 1 ;;
+  devin|sourcery|coderabbit|cubic|kai|qodo|greptile|random) ;;
+  *) echo "::error::fallback-reviewer must be devin, sourcery, coderabbit, cubic, kai, qodo, greptile or random."; exit 1 ;;
 esac
 
 # Runs a command which changes something, or only tells that it would.
@@ -54,12 +55,15 @@ said="$( {
 
 # Once the head has been reviewed, no other reviewer is asked, even though an earlier usage limit
 # answer or refusal about the same head is still in the conversation.  A review of the head is a Codex
-# receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or a review
-# summary of Sourcery, Devin or cubic (including findings).
-if jq --exit-status --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
+# receipt naming its commit (whatever the verdict), an approval of Sourcery or CodeRabbit, or an explicit review
+# from a supported provider (including findings).
+if jq -L "${root}" --exit-status --arg repo "${REPOSITORY}" --arg sha "${sha}" --arg codex "${codex}" --arg sourcery "${sourcery}" \
     --arg coderabbit "${coderabbit}" --arg devin "${devin}" --arg cubic "${cubic}" \
-    'any(.[];
-        (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
+    'include "review-verdicts";
+    any(.[];
+        (.login as $login | .body | new_comment_review($login) and new_comment_head($login; $repo; $sha))
+        or (.commit == $sha and (.login | kai or qodo or greptile) and (.state | IN("APPROVED", "CHANGES_REQUESTED", "COMMENTED")))
+        or (.login == $codex and (.body | contains("<!-- codex-review-receipt:v1 -->"))
             and ((.body | capture("Reviewed commit:\\*\\* `(?<commit>[0-9a-f]{7,40})`") | .commit) as $commit
                 | $sha | startswith($commit)))
         or (.commit == $sha
@@ -116,8 +120,9 @@ acknowledge() {
 }
 
 # The first fallback request for this head is terminal, even if the configuration changes
-# or an older version of the action already requested a fallback. Never roll random again.
-for command in '/devin review' '@sourcery-ai review' '@coderabbitai review' '@cubic-dev-ai review'; do
+# or an older version of the action already requested a fallback. Never roll random again
+# for this SHA: a new head draws independently.
+for command in '/devin review' '@sourcery-ai review' '@coderabbitai review' '@cubic-dev-ai review' '@kaicontext review' '/qodo-review' '@greptileai'; do
   if [[ -n "$(requested_at "${command}")" ]]; then
     echo "A fallback reviewer was already requested for ${sha}."
     exit 0
@@ -130,13 +135,16 @@ refusal="$(refusal_after "${codex}" '^You have reached your Codex usage limits' 
 [[ -n "${refusal}" ]] || exit 0
 
 if [[ "${fallback_reviewer}" == random ]]; then
-  fallback_reviewer="$(shuf -n 1 -e devin sourcery coderabbit cubic)"
+  fallback_reviewer="$(shuf -n 1 -e devin sourcery coderabbit cubic kai qodo greptile)"
 fi
 case "${fallback_reviewer}" in
   devin) command='/devin review' ;;
   sourcery) command='@sourcery-ai review' ;;
   coderabbit) command='@coderabbitai review' ;;
   cubic) command='@cubic-dev-ai review this PR' ;;
+  kai) command='@kaicontext review' ;;
+  qodo) command='/qodo-review' ;;
+  greptile) command='@greptileai' ;;
   *) echo "::error::Unexpected fallback reviewer: ${fallback_reviewer}."; exit 1 ;;
 esac
 
