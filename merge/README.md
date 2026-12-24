@@ -142,7 +142,7 @@ request cannot change what merges it.
 | `reviewer` | `chatgpt-codex-connector[bot]` | Account whose receipt holds the verdict |
 | `receipt-marker` | `<!-- codex-review-receipt:v1 -->` | Marks that comment |
 | `clean-text` | `Codex Review: Didn't find any major issues.` | The clean verdict |
-| `approvers` | `devin-ai-integration[bot] sourcery-ai[bot] coderabbitai[bot] cubic-dev-ai[bot] kaicontext[bot] qodo-free-for-open-source-projects[bot] qodo-merge-pro[bot] greptile-apps[bot]` | Other reviewers whose approval merges |
+| `approvers` | `devin-ai-integration[bot] sourcery-ai[bot] coderabbitai[bot] cubic-dev-ai[bot] kaicontext[bot] qodo-code-review[bot] qodo-free-for-open-source-projects[bot] qodo-merge-pro[bot] greptile-apps[bot]` | Other reviewers whose approval merges |
 | `ignore-check` | `Relay the review` | Check which relays an approval, not waited for |
 | `required-check` | `Request Codex review` | Check which says the flow is complete; none if empty |
 | `hold-label` | `hold` | Label which keeps a pull request unmerged |

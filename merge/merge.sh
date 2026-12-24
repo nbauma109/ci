@@ -108,7 +108,7 @@ for approver in ${APPROVERS}; do
   # Qodo and Greptile can publish the verdict as an edited conversation comment.
   # Only their latest marked result, explicitly bound to this HEAD, can count.
   case "${approver}" in
-    'qodo-free-for-open-source-projects[bot]'|'qodo-merge-pro[bot]'|'greptile-apps[bot]')
+    'qodo-code-review[bot]'|'qodo-free-for-open-source-projects[bot]'|'qodo-merge-pro[bot]'|'greptile-apps[bot]')
       comment_approval="$(gh api --paginate "repos/${REPOSITORY}/issues/${PULL_REQUEST}/comments?per_page=100" \
           --jq '.[]' | jq -L "${root}" -rs --arg login "${approver}" --arg repo "${REPOSITORY}" --arg sha "${sha}" \
           'include "review-verdicts";
@@ -144,7 +144,7 @@ for attempt in $(seq 1 "${ATTEMPTS:-18}"); do
   results="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100" \
       --jq '.check_runs[] | select(.name != env.IGNORE_CHECK)
           | [.name, .status, .conclusion // "none", .app.slug] | @tsv')"
-  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai|cubic-dev-ai|kaicontext|qodo-free-for-open-source-projects|qodo-merge-pro|greptile-apps)$/ { found = 1 } END { exit !found }' \
+  awk -F '\t' '$2 != "completed" && $4 ~ /^(devin-ai-integration|sourcery-ai|coderabbitai|cubic-dev-ai|kaicontext|qodo-code-review|qodo-free-for-open-source-projects|qodo-merge-pro|greptile-apps)$/ { found = 1 } END { exit !found }' \
       <<< "${results}" || break
   [[ "${attempt}" == "${ATTEMPTS:-18}" ]] || sleep "${DELAY:-10}"
 done
