@@ -64,7 +64,8 @@ existing checks and merge conditions are unchanged.
   `.kai-review.yaml` to disable generated descriptions while retaining findings. In each repository's
   Kai settings, set **Automatic reviews → When to review → Only when asked**; leave
   **Kai must review before merge** off. See [review depth](https://docs.kaicontext.com/help/reviews/review-depth.html).
-- For Qodo, install the [OSS app](https://github.com/apps/qodo-free-for-open-source-projects).
+- For Qodo, install [Qodo Code Review](https://github.com/apps/qodo-code-review) (the older
+  [OSS app](https://github.com/apps/qodo-free-for-open-source-projects) is also recognized).
   Commit `.pr_agent.toml`, which disables automatic review, summaries, risk assessment and images.
   In the [portal](https://docs.qodo.ai/configuration/workflow), confirm both triggers are **Manual only**
   and merge risk and automatic remediation are off. Under [Display](https://docs.qodo.ai/configuration/display),
@@ -78,7 +79,8 @@ existing checks and merge conditions are unchanged.
 - Use the existing owner `request-token` (for example `secrets.PAT_TOKEN`) for the commands.
   No additional API secret is required for these GitHub apps.
 - Include the selected bot's review/comment events in the caller's review relay/merge
-  workflow: `devin-ai-integration[bot]`, `sourcery-ai[bot]`, `coderabbitai[bot]`, `cubic-dev-ai[bot]`, `kaicontext[bot]`, `qodo-free-for-open-source-projects[bot]`,
+  workflow: `devin-ai-integration[bot]`, `sourcery-ai[bot]`, `coderabbitai[bot]`, `cubic-dev-ai[bot]`, `kaicontext[bot]`, `qodo-code-review[bot]`,
+  `qodo-free-for-open-source-projects[bot]`,
   `qodo-merge-pro[bot]` or `greptile-apps[bot]`.
   For cubic, include submitted PR reviews; it publishes a GitHub comment review even
   when no issues are found.

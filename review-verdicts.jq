@@ -1,5 +1,5 @@
 # Only actual review output from the known GitHub apps; not arbitrary chat or PR descriptions.
-def qodo: . == "qodo-free-for-open-source-projects[bot]" or . == "qodo-merge-pro[bot]";
+def qodo: . == "qodo-code-review[bot]" or . == "qodo-free-for-open-source-projects[bot]" or . == "qodo-merge-pro[bot]";
 def greptile: . == "greptile-apps[bot]";
 def kai: . == "kaicontext[bot]";
 def new_comment_review($login):

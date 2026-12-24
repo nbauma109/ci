@@ -241,7 +241,7 @@ RANDOM_PICK=qodo FALLBACK_REVIEWER=random fallback
 only_request "$ask_qodo"
 
 export DEFAULT_BRANCH=main REVIEWER="$codex" RECEIPT_MARKER=receipt CLEAN_TEXT=clean \
-    APPROVERS="$devin $sourcery $coderabbit $cubic $kai $qodo $greptile" IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
+    APPROVERS="$devin $sourcery $coderabbit $cubic $kai qodo-code-review[bot] $qodo $greptile" IGNORE_CHECK='Relay the review' REQUIRED_CHECK=flow \
     HOLD_LABEL=hold MERGE_METHOD=squash START_WORKFLOWS='' DELETE_BRANCH=false WORKFLOWS_TOKEN='' \
     GITHUB_OUTPUT="$tmp/output" ATTEMPTS=2 DELAY=0 AUTO_MERGE=true
 echo '{"check_runs":[{"name":"flow","status":"completed","conclusion":"success","app":{"slug":"actions"}},
@@ -317,8 +317,8 @@ qodo_clean=$'<h3>Code Review by Qodo</h3>\n<h3>Great, no issues found!</h3>\nQod
 qodo_clean="$qodo_clean"$'\n'"<!-- https://github.com/$REPOSITORY/commit/$SHA -->"
 greptile_clean=$'<!-- greptile_summary -->\n<h2>Confidence Score: 5/5</h2>\n<!-- greptile_confidence_score:5 -->'
 greptile_clean="$greptile_clean"$'\n'"<sub>Last reviewed commit: [head](https://github.com/$REPOSITORY/commit/$SHA)</sub>"
-for login in "$qodo" "$greptile"; do
-  if [[ "$login" == "$qodo" ]]; then summary="$qodo_clean"; else summary="$greptile_clean"; fi
+for login in 'qodo-code-review[bot]' "$qodo" "$greptile"; do
+  if [[ "$login" == qodo* ]]; then summary="$qodo_clean"; else summary="$greptile_clean"; fi
   given '' ''
   ! merged || fail 'no clean review never merges'
   given "$(comment "$login" "$summary" 3)" ''
@@ -332,7 +332,7 @@ for login in "$qodo" "$greptile"; do
   given "$(printf '%s\n' "$codex_limit"; comment "$login" "$summary" 3)" ''
   fallback
   no_request 'already reviewed comment stops fallback'
-  if [[ "$login" == "$qodo" ]]; then bad="${summary/Great, no issues found!/Issues found}"; else bad="${summary/5\/5/4\/5}"; fi
+  if [[ "$login" == qodo* ]]; then bad="${summary/Great, no issues found!/Issues found}"; else bad="${summary/5\/5/4\/5}"; fi
   given "$(comment "$login" "$summary" 3; comment "$login" "$bad" 4)" ''
   ! merged || fail 'later nonclean comment cancels prior clean comment'
   # Edits to an older comment can supersede a newer comment; creation order is insufficient.
