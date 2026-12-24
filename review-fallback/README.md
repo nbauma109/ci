@@ -1,7 +1,8 @@
 # Fall back to another reviewer
 
-Codex reviews first. If it reports its usage limit, this action requests exactly one
-fallback reviewer for the current head, then gives the Codex refusal a thumbs up.
+Codex reviews first. If it reports its usage limit, this action requests one fallback
+reviewer for the current head, then gives the Codex refusal a thumbs up. In `random` mode,
+another one is drawn when that reviewer refuses too.
 
 | `fallback-reviewer` | On-demand command |
 | --- | --- |
@@ -27,15 +28,27 @@ For example:
 Install every reviewer eligible for your configuration (all seven for `random`) and disable
 their automatic reviews. Random does not discover which apps are installed or available.
 
-The request carries an invisible marker with the current head SHA. Once any fallback has
-been requested for that SHA, subsequent events do not request another reviewer, even after
-a refusal or a change in configuration. A new head is eligible again after a new Codex
-request and refusal. Random draws afresh for that head (the previous reviewer is not sticky,
-although the same reviewer may be drawn by chance). Existing fallback requests from older versions count as well.
+The request carries an invisible marker with the current head SHA. With a configured
+reviewer, once any fallback has been requested for that SHA, subsequent events do not request
+another one, even after a refusal or a change in configuration. A new head is eligible again
+after a new Codex request and refusal. Random draws afresh for that head (the previous reviewer
+is not sticky, although the same reviewer may be drawn by chance). Existing fallback requests
+from older versions count as well.
 
-There is no automatic timeout, second fallback, or automated exhaustion comment. If the
-chosen reviewer refuses or is silent, inspect the PR and request another review manually
-if needed. This removes the need to guess Devin's undocumented usage-limit message.
+In `random` mode, when the last reviewer asked for the head answers with one of the following,
+another is drawn among those not yet asked for that head, and the refusal gets a thumbs up:
+
+| Reviewer | Answer which hands the review over |
+| --- | --- |
+| Sourcery | a comment or review starting with "Sorry" (its monthly allowance, too large a pull request), or a `Sourcery review` check which "reached its review limit" |
+| CodeRabbit | "Review limit reached" or "Rate Limit Exceeded", or a check titled "Review rate limited" |
+| Kai | "Kai will review this change in about …" (queued for later) |
+
+No such answer has been seen from the other reviewers. Once all seven have been asked for a
+head, nothing more is requested.
+
+There is no timeout: if the chosen reviewer is silent or answers otherwise, inspect the pull
+request and request another review manually if needed.
 
 The action still ignores acknowledged Codex refusals, refusals before the current request,
 and heads already reviewed (including reviews with findings). Only the owner's open,
@@ -89,6 +102,10 @@ existing checks and merge conditions are unchanged.
   completed checks; relay Kai commit status context `kai/review` as well. Retain check/status
   support for the other bots.
   A supported clean review or native approval is required; passing checks alone are not sufficient.
+- For `random`, the caller must also start on the refusals: created and edited comments of
+  `sourcery-ai[bot]` (`Sorry` or `**Sorry`), `coderabbitai[bot]` (`Review limit reached`) and
+  `kaicontext[bot]` (`Kai will review this change in about`), and reviews of `sourcery-ai[bot]`
+  starting the same way.
 - Keep the per-PR concurrency group with `cancel-in-progress: false`, and the existing
   read/write permissions for the review relay, so simultaneous deliveries do not duplicate
   requests.

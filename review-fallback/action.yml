@@ -1,6 +1,6 @@
 name: Fall back to another reviewer
 description: >-
-  Asks one configured fallback reviewer when Codex reaches its usage limit.
+  Asks a fallback reviewer when Codex reaches its usage limit; random draws again if that one refuses.
 inputs:
   pull-request:
     description: Number of the pull request

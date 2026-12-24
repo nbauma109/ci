@@ -61,6 +61,7 @@ ask_sourcery='@sourcery-ai review'
 readonly sourcery='sourcery-ai[bot]'
 readonly coderabbit='coderabbitai[bot]'
 echo '{"statuses":[]}' > "$tmp/status"
+echo '{"check_runs":[]}' > "$tmp/checks"
 fallback() { bash "$root/review-fallback/review-fallback.sh" > /dev/null; }
 
 codex_limit="$(comment owner "@codex review this commit $SHA" 1; comment "$codex" "$limit" 2)"
@@ -114,7 +115,7 @@ done
 # Stub the random selection, validating its complete pool, to cover every possible outcome.
 cat > "$tmp/bin/shuf" <<'MOCK'
 #!/usr/bin/env bash
-[[ "$*" == '-n 1 -e devin sourcery coderabbit cubic kai qodo greptile' ]] || exit 1
+[[ "$*" == "-n 1 -e ${POOL:-devin sourcery coderabbit cubic kai qodo greptile}" ]] || exit 1
 echo shuf >> "$LOG"
 echo "$RANDOM_PICK"
 MOCK
@@ -126,18 +127,81 @@ for choice in devin sourcery coderabbit cubic kai qodo greptile; do
   only_request "$expected"
   grep -qx shuf "$LOG" || fail 'random selects from the pool'
 
-  # A previous fallback request is terminal under all settings, regardless of its response.
+  # A previous request is terminal under all settings while its reviewer has not refused.
   for setting in devin sourcery coderabbit cubic kai qodo greptile random; do
     given "$(printf '%s\n' "$codex_limit"; comment owner "$expected $SHA" 3
              comment "$devin" 'Devin Review: Rate limit exceeded' 4
-             comment "$sourcery" 'Sorry, review limit reached' 4
-             comment "$coderabbit" 'Rate Limit Exceeded' 4
              comment "$cubic" 'Review limit reached' 4)" ''
     RANDOM_PICK="$choice" FALLBACK_REVIEWER="$setting" fallback
     no_request 'already requested: never advance or reselect'
     ! grep -qx shuf "$LOG" || fail 'random is not rolled again'
   done
 done
+
+# Random draws again, among those not asked yet, when the last reviewer asked refuses.
+sorry="Sorry @owner, Sourcery didn't review this pull request. You've used all your free lines."
+too_large='**Sorry @owner, this pull request is too large to review**'
+rabbit_limit=$'<!-- summary -->\n> [!WARNING]\n> ## Review limit reached\n> Next included review available in 28 minutes.'
+kai_queued=$'<!-- kai-finding -->\n### Kai review\n> [!NOTE]\n> **Kai will review this change in about 5 hours.**'
+refusal_of() { # reviewer asked, login which answers, answer
+  given "$(printf '%s\n' "$codex_limit"; comment owner "$(expected_command "$1") $SHA" 3; comment "$2" "$3" 4)" ''
+}
+for case in "sourcery|$sourcery|$sorry" "sourcery|$sourcery|$too_large" "coderabbit|$coderabbit|$rabbit_limit" \
+    "kai|kaicontext[bot]|$kai_queued"; do
+  asked_one="${case%%|*}" rest="${case#*|}"
+  pool='devin sourcery coderabbit cubic kai qodo greptile'
+  pool="${pool/$asked_one /}"
+  refusal_of "$asked_one" "${rest%%|*}" "${rest#*|}"
+  POOL="$pool" RANDOM_PICK=qodo FALLBACK_REVIEWER=random fallback
+  only_request "$ask_qodo"
+  refusal_of "$asked_one" "${rest%%|*}" "${rest#*|}"
+  FALLBACK_REVIEWER="$asked_one" fallback
+  no_request 'a configured reviewer has no second fallback'
+done
+
+# The refusal of an earlier reviewer is dealt with once another has been asked.
+given "$(printf '%s\n' "$codex_limit"; comment owner "$ask_sourcery $SHA" 3; comment "$sourcery" "$sorry" 4
+         comment owner "$ask_qodo $SHA" 5)" ''
+FALLBACK_REVIEWER=random fallback
+no_request 'only the last reviewer asked hands over'
+
+# A second refusal in a row draws among what is left.
+given "$(printf '%s\n' "$codex_limit"; comment owner "$ask_sourcery $SHA" 3; comment "$sourcery" "$sorry" 4
+         comment owner "$ask_rabbit $SHA" 5; comment "$coderabbit" "$rabbit_limit" 6)" ''
+POOL='devin cubic kai qodo greptile' RANDOM_PICK=cubic FALLBACK_REVIEWER=random fallback
+only_request "$ask_cubic"
+
+# CodeRabbit writes its limit in a comment which it may have posted long before.
+given "$(printf '%s\n' "$codex_limit"; comment "$coderabbit" "$rabbit_limit" 0 | jq -c '.updated_at = "2026-01-01T00:04:00Z"'
+         comment owner "$ask_rabbit $SHA" 3)" ''
+POOL='devin sourcery cubic kai qodo greptile' RANDOM_PICK=devin FALLBACK_REVIEWER=random fallback
+only_request "$ask_devin"
+given "$(printf '%s\n' "$codex_limit"; comment "$coderabbit" "$rabbit_limit" 0; comment owner "$ask_rabbit $SHA" 3)" ''
+FALLBACK_REVIEWER=random fallback
+no_request 'a limit from before the request is ignored'
+
+# Quoting a limit is not reaching it.
+refusal_of coderabbit "$coderabbit" 'The walkthrough mentions "Review limit reached".'
+FALLBACK_REVIEWER=random fallback
+no_request 'a quoted limit is no refusal'
+
+# Sourcery refuses in a review too, and a limit may only show in a check.
+given "$(printf '%s\n' "$codex_limit"; comment owner "$ask_sourcery $SHA" 3)" "$(review "$sourcery" COMMENTED "$SHA" "$too_large")"
+POOL='devin coderabbit cubic kai qodo greptile' RANDOM_PICK=kai FALLBACK_REVIEWER=random fallback
+only_request "$ask_kai"
+jq -nc '{check_runs:[{name:"CodeRabbit",status:"completed",completed_at:"2026-01-01T00:04:00Z",id:1,
+    output:{title:"Review rate limited",summary:""}}]}' > "$tmp/checks"
+given "$(printf '%s\n' "$codex_limit"; comment owner "$ask_rabbit $SHA" 3)" ''
+POOL='devin sourcery cubic kai qodo greptile' RANDOM_PICK=devin FALLBACK_REVIEWER=random fallback
+asked "$ask_devin" || fail 'a limited check hands over'
+echo '{"check_runs":[]}' > "$tmp/checks"
+
+# Nothing is left once all seven have been asked.
+given "$(printf '%s\n' "$codex_limit"
+         for choice in devin coderabbit cubic kai qodo greptile; do comment owner "$(expected_command "$choice") $SHA" 3; done
+         comment owner "$ask_sourcery $SHA" 4; comment "$sourcery" "$sorry" 5)" ''
+FALLBACK_REVIEWER=random fallback
+no_request 'every reviewer was asked'
 
 given "$codex_limit" ''
 if FALLBACK_REVIEWER=wrong fallback 2>/dev/null; then fail 'invalid choice accepted'; fi
