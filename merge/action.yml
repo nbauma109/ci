@@ -68,8 +68,8 @@ inputs:
     default: 'false'
   contributors:
     description: >-
-      Whether to merge the pull requests of forks too, when their author is a contributor or a
-      collaborator, only on the verdict of the reviewer (see the README)
+      Whether auto-merge merges the pull requests of forks too, when their author is a contributor
+      or a collaborator, only on the verdict of the reviewer (see the README)
     required: false
     default: 'false'
   contributor-checks:

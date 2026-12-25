@@ -51,8 +51,9 @@ There is no timeout: if the chosen reviewer is silent or answers otherwise, insp
 request and request another review manually if needed.
 
 The action still ignores acknowledged Codex refusals, refusals before the current request,
-and heads already reviewed (including reviews with findings). Only the owner's open,
-non-draft pull requests from the same repository are eligible. The `merge` action still
+and heads already reviewed (including reviews with findings). Only open, non-draft pull requests
+are eligible: the owner's from the same repository, and those of forks. Nothing is requested unless
+the owner asked Codex to review that head. The `merge` action still
 recognizes approved reviews and the supported clean-review summaries on the current head;
 existing checks and merge conditions are unchanged.
 

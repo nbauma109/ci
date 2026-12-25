@@ -133,6 +133,19 @@ jq -n --arg sha "$sha" '[{user:{login:"approver"},state:"APPROVED",commit_id:$sh
 merge
 ! merged || fail 'the approval of another reviewer does not merge a contributor'
 
+reset; change pull '.author_association = "FIRST_TIME_CONTRIBUTOR"'; CONTRIBUTORS=false AUTO_MERGE=false merge
+grep -q 'body=PR ready to be merged!' "$LOG" || fail 'ready-only announces the first contribution of a fork'
+
+reset; echo '[]' > "$tmp/comments"
+jq -n --arg sha "$sha" '[{user:{login:"approver"},state:"APPROVED",commit_id:$sha,body:"",node_id:"n"}]' > "$tmp/reviews"
+CONTRIBUTORS=false AUTO_MERGE=false merge
+grep -q 'body=PR ready to be merged!' "$LOG" || fail 'ready-only counts a fallback reviewer on a fork'
+grep -q 'subject=n .*HOORAY' "$LOG" || fail 'the approval of a fork is acknowledged'
+! merged || fail 'ready-only never merges a fork'
+
+reset; change files '. += [{filename:".github/workflows/x.yml"}]'; AUTO_MERGE=false merge
+! grep -q 'body=PR ready to be merged!' "$LOG" || fail 'a fork which changes .github is not announced'
+
 # Ready-only callers must leave both owner and contributor PRs open and report no merge outputs.
 ready() { grep -q 'issues/1/comments .*body=PR ready to be merged! Thanks! 🎉' "$LOG"; }
 no_merge_effects() {

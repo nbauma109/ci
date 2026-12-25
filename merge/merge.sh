@@ -37,23 +37,28 @@ esac
 pull_request="$(gh api "repos/${REPOSITORY}/pulls/${PULL_REQUEST}")"
 jq --exit-status '.state == "open" and (.draft | not)' <<< "${pull_request}" > /dev/null \
     || leave "it is not open for merging."
-# The pull request of a contributor is one from a fork, by someone whose work is already part of the
-# repository, or who collaborates on it.  Its conditions are stricter, further down.
-contributor=false
+# A pull request from a fork has stricter conditions, further down.  Any is announced as ready, which
+# leaves the merge to the owner; only that of a contributor, someone whose work is already part of
+# the repository or who collaborates on it, is merged, and only if asked.
+fork=false
 if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" --arg base "${DEFAULT_BRANCH}" \
     '.head.repo.full_name == $repository and .user.login == $owner and .base.ref == $base' \
     <<< "${pull_request}" > /dev/null; then
-  if [[ "${CONTRIBUTORS:-false}" != true ]] || ! jq --exit-status --arg repository "${REPOSITORY}" \
-      --arg base "${DEFAULT_BRANCH}" '.head.repo != null and .head.repo.full_name != $repository
-          and .base.ref == $base and (.author_association | IN("COLLABORATOR", "MEMBER", "CONTRIBUTOR"))' \
-      <<< "${pull_request}" > /dev/null; then
-    leave "only the owner's pull requests into ${DEFAULT_BRANCH} are merged."
-  fi
-  contributor=true
-  # Only the reviewer counts for them, and their branch is in the fork: a branch of the same name
-  # here is another one.
-  APPROVERS=''
+  jq --exit-status --arg repository "${REPOSITORY}" --arg base "${DEFAULT_BRANCH}" \
+      '.head.repo != null and .head.repo.full_name != $repository and .base.ref == $base' \
+      <<< "${pull_request}" > /dev/null \
+      || leave "only the owner's pull requests and those of forks into ${DEFAULT_BRANCH} are looked at."
+  fork=true
+  # Their branch is in the fork: a branch of the same name here is another one.
   DELETE_BRANCH=false
+  if [[ "${auto_merge}" == true ]]; then
+    if [[ "${CONTRIBUTORS:-false}" != true ]] || ! jq --exit-status \
+        '.author_association | IN("COLLABORATOR", "MEMBER", "CONTRIBUTOR")' <<< "${pull_request}" > /dev/null; then
+      leave "only the owner's pull requests and those of contributors are merged."
+    fi
+    # Only the reviewer counts to merge them.
+    APPROVERS=''
+  fi
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"
 branch="$(jq -r '.head.ref' <<< "${pull_request}")"
@@ -153,7 +158,7 @@ statuses="$(gh api --paginate "repos/${REPOSITORY}/commits/${sha}/status?per_pag
 failed="$(printf '%s\n%s\n' "${results}" "${statuses}" | sed '/^$/d' \
     | awk -F '\t' '$2 != "completed" || $3 !~ /^(success|neutral|skipped)$/')"
 [[ -z "${failed}" ]] || leave "not every check of ${sha} has passed: ${failed//$'\n'/; }"
-if "${contributor}"; then
+if "${fork}"; then
   # Their runs may wait for an approval and have no check at all yet, so the gates are named.
   while IFS= read -r check; do
     [[ -n "${check}" ]] || continue
@@ -179,7 +184,7 @@ unresolved="$(gh api graphql --paginate -F owner="${OWNER}" -F name="${REPOSITOR
     }' --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | "open"')"
 [[ -z "${unresolved}" ]] || leave "it has unresolved review threads."
 
-if "${contributor}"; then
+if "${fork}"; then
   # Their checks are run by the workflows of the pull request, so they tell nothing if it changes
   # them.  The API lists at most 3000 files.
   jq --exit-status '.changed_files <= 3000' <<< "${pull_request}" > /dev/null \
@@ -232,7 +237,7 @@ fi
 
 merge_option="--${MERGE_METHOD}"
 credit=()
-if "${contributor}" && [[ "${MERGE_METHOD}" == squash ]]; then
+if "${fork}" && [[ "${MERGE_METHOD}" == squash ]]; then
   login="$(jq -r '.user.login' <<< "${pull_request}")"
   name="$(gh api "users/${login}" --jq '.name // ""')"
   message="$(gh api --paginate "repos/${REPOSITORY}/pulls/${PULL_REQUEST}/commits?per_page=100" --jq '.[]' \

@@ -375,6 +375,19 @@ mv "$tmp/checks.pending" "$tmp/checks"
 ! merged || fail 'pending cubic check blocks clean cubic review'
 mv "$tmp/checks.original" "$tmp/checks"
 
+# A pull request of a fork gets a fallback reviewer too; a branch of the repository which is not
+# the owner's does not.
+cp "$tmp/pull" "$tmp/pull.original"
+jq '.user.login = "friend" | .head.repo.full_name = "friend/repo"' "$tmp/pull.original" > "$tmp/pull"
+given "$codex_limit" ''
+fallback
+asked "$ask_devin" || fail 'a fork gets a fallback reviewer'
+jq '.user.login = "friend"' "$tmp/pull.original" > "$tmp/pull"
+given "$codex_limit" ''
+fallback
+no_request 'another account in the repository gets no reviewer'
+mv "$tmp/pull.original" "$tmp/pull"
+
 # Qodo and Greptile summaries are conversation comments carrying exact commit links.
 # Qodo: JabRef/jabref#17580; Greptile: remnawave/panel#555 (public examples).
 qodo_clean=$'<h3>Code Review by Qodo</h3>\n<h3>Great, no issues found!</h3>\nQodo reviewed your code and found no material issues that require review'
