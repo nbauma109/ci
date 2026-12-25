@@ -26,14 +26,23 @@ export PATH="$tmp/bin:$PATH"
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
 given() { # draft, head of the list, head afterwards, changed files, file [previous name]
-  jq -n --argjson d "$1" --arg s "$2" \
+  local draft="$1" listed="$2" head="$3" count="$4" file="$5" previous="${6:-}"
+  jq -n --argjson d "${draft}" --arg s "${listed}" \
       '[{number:7,draft:$d,head:{sha:$s,repo:{full_name:"fork/repo"}}}]' > "$tmp/pulls"
-  jq -n --arg s "$3" --argjson c "$4" '{changed_files:$c,head:{sha:$s}}' > "$tmp/pull"
-  jq -n --arg f "$5" --arg p "${6:-}" \
+  jq -n --arg s "${head}" --argjson c "${count}" '{changed_files:$c,head:{sha:$s}}' > "$tmp/pull"
+  jq -n --arg f "${file}" --arg p "${previous}" \
       '[{filename:$f} + (if $p == "" then {} else {previous_filename:$p} end)]' > "$tmp/files"
 }
-find_it() { : > "$GITHUB_OUTPUT"; HEAD_REPOSITORY="${1:-fork/repo}" bash "$root/fork-pull-request/fork-pull-request.sh" > /dev/null; }
-none() { find_it "${2:-}"; [[ ! -s "$GITHUB_OUTPUT" ]] || fail "$1"; }
+find_it() { # [repository of the head]
+  local repository="${1:-fork/repo}"
+  : > "$GITHUB_OUTPUT"
+  HEAD_REPOSITORY="${repository}" bash "$root/fork-pull-request/fork-pull-request.sh" > /dev/null
+}
+none() { # why, [repository of the head]
+  local why="$1" repository="${2:-}"
+  find_it "${repository}"
+  [[ ! -s "$GITHUB_OUTPUT" ]] || fail "${why}"
+}
 other=9999999999999999999999999999999999999999
 
 given false "$SHA" "$SHA" 1 src/A.java
