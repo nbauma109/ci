@@ -9,7 +9,8 @@ request can be merged as soon as it is ready, or its readiness can be announced 
 All of them hold for the current head, or the pull request is left alone (it is not an error: the
 action may be started again, and tells why in a notice):
 
-- It is open, not a draft, from the same repository, opened by the owner, and into the default branch.
+- It is open, not a draft, from the same repository, opened by the owner, and into the default branch
+  (see below for forks).
 - The reviewer has commented a receipt of the verdict, for the head which is merged, or the last
   verdict of one of the `approvers` is an approval of that head.  The approval gets a hooray.
   A Sourcery comment review saying that the changes look great, with no assessment holding the
@@ -46,16 +47,18 @@ notification and the pull request remains open until a separate, explicit merge.
 Set `auto-merge: true` to merge immediately once every condition holds. The action posts its
 merge confirmation only after the actual merge.
 
-## Pull requests of contributors
+## Pull requests of forks
 
-With `contributors: true`, a pull request from a fork into the default branch is merged too, if
-GitHub says that its author is a `CONTRIBUTOR`, `COLLABORATOR` or `MEMBER` (a first pull request is
-left to be merged by hand).  All the conditions above hold, but for the repository and the author,
-and these:
+With `auto-merge: false`, a pull request from any fork into the default branch is announced as ready,
+and the verdicts on it are acknowledged, like one of the owner. With `auto-merge: true`, it is merged
+only with `contributors: true`, if GitHub says that its author is a `CONTRIBUTOR`, `COLLABORATOR` or
+`MEMBER` (a first pull request is left to be merged by hand), and on the receipt of the reviewer
+alone, not on the approvals of the `approvers`.
 
-- Only the receipt of the reviewer counts, not the approvals of the `approvers`.
+All the conditions above hold, but for the repository and the author, and these:
+
 - Each check of `contributor-checks` has succeeded, in place of `required-check`, which is skipped
-  on a fork.
+  on a fork. Name only those which run on forks.
 - It changes nothing under `.github`: its own workflows run its checks.
 - Its title matches `contributor-title`, as a squash merge takes it.
 

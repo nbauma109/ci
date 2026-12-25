@@ -19,3 +19,5 @@ jobs:
       - run: bash tests/merge-contributors.sh
       - run: bash -n jitpack/jitpack.sh
       - run: bash tests/jitpack.sh
+      - run: bash -n fork-pull-request/fork-pull-request.sh
+      - run: bash tests/fork-pull-request.sh

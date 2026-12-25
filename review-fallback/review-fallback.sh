@@ -36,9 +36,10 @@ fi
 
 pull_request="$(gh api "repos/${REPOSITORY}/pulls/${PULL_REQUEST}")"
 if ! jq --exit-status --arg repository "${REPOSITORY}" --arg owner "${OWNER}" \
-    '.state == "open" and (.draft | not) and .head.repo.full_name == $repository and .user.login == $owner' \
+    '.state == "open" and (.draft | not) and .head.repo != null
+        and (.head.repo.full_name != $repository or .user.login == $owner)' \
     <<< "${pull_request}" > /dev/null; then
-  echo "Only the owner's open pull requests get a review."
+  echo "Only the owner's open pull requests and those of forks get a review."
   exit 0
 fi
 sha="$(jq -r '.head.sha' <<< "${pull_request}")"

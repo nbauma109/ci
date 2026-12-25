@@ -1,0 +1,42 @@
+name: Find the pull request of a fork
+description: >-
+  Finds the open pull request of a fork whose flow has just succeeded, so that a review of it can be
+  requested from the default branch.  It gives nothing for one which may have changed its own checks.
+inputs:
+  token:
+    description: 'Token which reads the pull request (the permission "pull-requests: read" is enough)'
+    required: false
+    default: ${{ github.token }}
+  head-repository:
+    description: Repository of the head of the run
+    required: false
+    default: ${{ github.event.workflow_run.head_repository.full_name }}
+  head-branch:
+    description: Branch of the head of the run
+    required: false
+    default: ${{ github.event.workflow_run.head_branch }}
+  sha:
+    description: Commit of the run
+    required: false
+    default: ${{ github.event.workflow_run.head_sha }}
+outputs:
+  pull-request:
+    description: Number of the pull request, empty if there is none to review
+    value: ${{ steps.find.outputs.pull-request }}
+  sha:
+    description: Head of that pull request
+    value: ${{ steps.find.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - name: Find the pull request
+      id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY: ${{ github.repository }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        HEAD_REPOSITORY: ${{ inputs.head-repository }}
+        HEAD_BRANCH: ${{ inputs.head-branch }}
+        SHA: ${{ inputs.sha }}
+      run: bash "${GITHUB_ACTION_PATH}/fork-pull-request.sh"
