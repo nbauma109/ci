@@ -12,6 +12,7 @@ and a README.  Workflows pin them with `@v1`.
 | `review-threads-gate` | Requires that every review thread is resolved |
 | `review-fallback` | Asks one configured fallback (Devin by default) when Codex reaches its usage limit |
 | `request-codex-review` | Asks Codex to review the head, once per commit, with the token of the owner |
+| `fork-pull-request` | Finds the pull request of a fork whose checks passed, for a workflow of the default branch to request its review |
 | `jitpack` | Has JitPack build a revision and waits for it without being refused (HTTP 429) |
 | `update-pull-requests` | Brings the open pull requests up to date with the default branch |
 
