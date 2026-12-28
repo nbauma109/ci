@@ -14,7 +14,6 @@ and a README.  Workflows pin them with `@v1`.
 | `request-codex-review` | Asks Codex to review the head, once per commit, with the token of the owner |
 | `fork-pull-request` | Finds the pull request of a fork whose checks passed, for a workflow of the default branch to request its review |
 | `jitpack` | Has JitPack build a revision and waits for it without being refused (HTTP 429) |
-| `update-pull-requests` | Brings the open pull requests up to date with the default branch |
 
 The jobs which use them (their `needs`, `if`, permissions and timeouts) stay in each repository's
 workflow: repositories differ there.  What differs between repositories inside an action is an
@@ -24,7 +23,7 @@ input, with the values the first repository used as defaults.
 
 - Run its script in dry-run mode (`dry-run: true`, or `DRY_RUN=true` for a script) against real pull
   requests before opening the pull request: it prints what it would do.  `tests/` holds the tests
-  of `update-pull-requests`, which `.github/workflows/test.yml` runs.
+  of the scripts, which `.github/workflows/test.yml` runs.
 - Read every value carried over from a script which an action replaces from the file itself, line by
   line, never from memory.
 - A script never prints a token, and takes the pull request number, commit and names it uses
