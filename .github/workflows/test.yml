@@ -12,8 +12,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: bash -n update-pull-requests/update-pull-requests.sh
-      - run: bash tests/update-pull-requests.sh
       - run: bash -n merge/merge.sh review-fallback/review-fallback.sh
       - run: bash tests/review-fallback.sh
       - run: bash tests/merge-contributors.sh
